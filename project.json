@@ -1,0 +1,29 @@
+{
+  // Compiled and tested with c3c 0.8.6.
+  "langrev": "1",
+  "warnings": [ "no-unused" ],
+  "dependency-search-paths": [ "lib" ],
+  // Pure stdlib: std::crypto::argon2, std::hash::hmac{Sha256, 32, 64},
+  // std::hash::sha256, std::crypto::entropy, std::encoding::{base64, hex}.
+  // NO C libraries, no external dependencies.
+  "dependencies": [],
+  "authors": [ "Enrique Souza" ],
+  "version": "0.1.0",
+  "sources": [ "src/**" ],
+  "test-sources": [ "test/**" ],
+  "linked-libraries": [],
+  "output": "build",
+  "targets": {
+    // The library package, auth_c3.c3l, to depend on from another project.
+    // This is the default target: "c3c build" produces it in build/.
+    "auth_c3": {
+      "type": "source-lib"
+    },
+    // The same library, already compiled, to link directly.
+    "auth_c3_static": {
+      "type": "static-lib"
+    }
+  },
+  "cpu": "generic",
+  "opt": "O0"
+}

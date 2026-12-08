@@ -183,7 +183,7 @@ fn bool readTheCappedDigitNumberFromTheSpan(String numberSpan, sz maximumDigitCo
     long number = 0;
     foreach (char character : numberSpan)
     {
-        if (character < '0' || character > '9')
+        if (!character.is_digit())
         {
             return false;
         }
@@ -317,13 +317,12 @@ fn bool runTheArgon2idComparison(String passwordText, long memoryKibibytes, long
    door, bounded by the segment's own end. */
 fn void readOneParameterSegment(String segmentSpan, Argon2Parameters* outParameters, bool* outKnownValueWasInvalid, bool* outUnknownSegmentSeen, bool* outUnknownNameSeen)
 {
-    sz? equalsIndex = segmentSpan.index_of_char('=');
-    if (!@ok(equalsIndex))
+    sz? equalsOffset = segmentSpan.index_of_char('=');
+    if (catch equalsOffset)
     {
         *outUnknownSegmentSeen = true; // no '=': the PHC path fails, legacy ignores
         return;
     }
-    sz equalsOffset = equalsIndex!!;
     String nameSpan = segmentSpan[:equalsOffset];
     String valueSpan = segmentSpan[equalsOffset + 1..];
     if (nameSpan.len != 1 || (nameSpan[0] != 'm' && nameSpan[0] != 't' && nameSpan[0] != 'p'))
@@ -460,12 +459,11 @@ fn String? peelTheTemporaryEnvelopes(String storedText)
     while (storedText.starts_with(PASSWORD_TEMPORARY_PREFIX_TEXT))
     {
         String envelopeText = storedText[PASSWORD_TEMPORARY_PREFIX_TEXT.len..];
-        sz? separatorIndex = envelopeText.index_of_char(':');
-        if (!@ok(separatorIndex))
+        sz? separatorOffset = envelopeText.index_of_char(':');
+        if (catch separatorOffset)
         {
             return PASSWORD_REFUSED~;
         }
-        sz separatorOffset = separatorIndex!!;
         String deadlineSpan = envelopeText[:separatorOffset];
         long deadlineSeconds = 0;
         if (!readTheDeadlineNumberFromTheSpan(deadlineSpan, &deadlineSeconds) || getTheCurrentTime() > deadlineSeconds)
@@ -483,12 +481,11 @@ fn String? peelTheTemporaryEnvelopes(String storedText)
    empty texts (an empty password and an empty stored value never verify). */
 fn PasswordVerdict checkThePassword(String passwordText, String storedText)
 {
-    String? peeledMaybe = peelTheTemporaryEnvelopes(storedText);
-    if (!@ok(peeledMaybe))
+    String? peeledText = peelTheTemporaryEnvelopes(storedText);
+    if (catch peeledText)
     {
         return getTheFailedVerdict();
     }
-    String peeledText = peeledMaybe!!;
     if (peeledText.len == 0 || passwordText.len == 0)
     {
         return getTheFailedVerdict();
@@ -573,12 +570,11 @@ fn bool checkIfTheResetLinkSecretMatches(String envelopeText, String secretText)
         return false;
     }
     String restText = envelopeText[PASSWORD_RESET_LINK_PREFIX_TEXT.len..];
-    sz? separatorIndex = restText.index_of_char(':');
-    if (!@ok(separatorIndex))
+    sz? separatorOffset = restText.index_of_char(':');
+    if (catch separatorOffset)
     {
         return false;
     }
-    sz separatorOffset = separatorIndex!!;
     String deadlineSpan = restText[:separatorOffset];
     long deadlineSeconds = 0;
     if (!readTheDeadlineNumberFromTheSpan(deadlineSpan, &deadlineSeconds) || getTheCurrentTime() > deadlineSeconds)

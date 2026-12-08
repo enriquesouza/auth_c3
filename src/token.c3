@@ -282,7 +282,7 @@ fn bool readTheWholeNumberFromTheSpan(String numberSpan, long* outNumber)
     ulong magnitude = 0;
     foreach (char character : numberSpan[startIndex..])
     {
-        if (character < '0' || character > '9')
+        if (!character.is_digit())
         {
             return false;
         }
@@ -521,10 +521,9 @@ fn String? readTheTokenTextFromTheHeaderValues(String cookieHeaderText, String a
 {
     if (cookieHeaderText.len > 0)
     {
-        String? cookieTokenMaybe = readTheTokenFromTheCookieText(cookieHeaderText, cookieNameText, destinationText);
-        if (@ok(cookieTokenMaybe))
+        if (try cookieToken = readTheTokenFromTheCookieText(cookieHeaderText, cookieNameText, destinationText))
         {
-            return cookieTokenMaybe!!;
+            return cookieToken;
         }
     }
     if (authorizationHeaderText.len == 0)

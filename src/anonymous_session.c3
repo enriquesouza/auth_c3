@@ -104,12 +104,11 @@ fn bool createTheAnonymousSession(TokenKeys* tokenKeys, IssuedAnonymousSession* 
     {
         return false;
     }
-    String? anonymousIdMaybe = generateTheAnonymousIdentifierText();
-    if (!@ok(anonymousIdMaybe))
+    String? anonymousIdText = generateTheAnonymousIdentifierText();
+    if (catch anonymousIdText)
     {
         return false;
     }
-    String anonymousIdText = anonymousIdMaybe!!;
     long issuedAtSeconds = getTheCurrentTime();
     long expiresAtSeconds = issuedAtSeconds + ANONYMOUS_SESSION_LIFETIME_SECONDS;
     /* The payload is the anonymous-session JSON byte stream, member for

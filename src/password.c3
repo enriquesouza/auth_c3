@@ -364,7 +364,8 @@ fn String? create_the_reset_link_secret()
 
 fn String sign_the_reset_link_secret(long deadline_unix_seconds, String secret)
 {
-    String digest = create_the_secret_digest(secret);
+    String signed_payload = string::tformat("%d:%s", deadline_unix_seconds, secret);
+    String digest         = create_the_secret_digest(signed_payload);
     return string::tformat("%s%d:%s", PASSWORD_RESET_LINK_PREFIX_TEXT, deadline_unix_seconds, digest);
 }
 
@@ -386,8 +387,8 @@ fn bool check_if_the_reset_link_secret_matches(String envelope, String secret)
     {
         return false;
     }
-    String expected_digest = create_the_secret_digest(secret);
-    String stored_digest = rest[separator_index + 1..];
+    String expected_digest = create_the_secret_digest(string::tformat("%d:%s", deadline_seconds, secret));
+    String stored_digest   = rest[separator_index + 1..];
     if (stored_digest.len != expected_digest.len)
     {
         return false;

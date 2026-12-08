@@ -72,4 +72,8 @@ fn void issues_and_signs_an_anonymous_session() @test
 	String envelope = sign_the_reset_link_secret(get_the_current_time() + 60, secret);
 	assert(check_if_the_reset_link_secret_matches(envelope, secret), "the reset envelope verifies");
 	assert(!check_if_the_reset_link_secret_matches(envelope, "another-secret"), "the reset envelope refuses a foreign secret");
+	sz deadline_separator = envelope[PASSWORD_RESET_LINK_PREFIX_TEXT.len..].index_of_char(':')!!;
+	String forged_envelope = string::tformat("%s%d:%s", PASSWORD_RESET_LINK_PREFIX_TEXT, get_the_current_time() + 999999999,
+		envelope[PASSWORD_RESET_LINK_PREFIX_TEXT.len + deadline_separator + 1..]);
+	assert(!check_if_the_reset_link_secret_matches(forged_envelope, secret), "the reset envelope refuses a forged deadline");
 }

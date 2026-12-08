@@ -1,13 +1,12 @@
-module auth;
-
-import std::time;
+module foundation::auth;
 import std::crypto;
 import std::crypto::argon2;
 import std::crypto::entropy;
 import std::encoding::base64;
-excuse PASSWORD_REFUSED;
 import std::encoding::hex;
 import std::hash::sha256;
+import std::time;
+excuse PASSWORD_REFUSED;
 
 const long PASSWORD_ARGON2_MEMORY_IN_KIBIBYTES = 19456;
 const long PASSWORD_ARGON2_TIME_COST = 2;
@@ -23,367 +22,375 @@ const String LEGACY_ALGORITHM_TEXT = "argon2id";
 const String PHC_VERSION_TEXT = "v=19";
 const sz PASSWORD_SALT_MAXIMUM_BYTE_COUNT = 64;
 const sz PASSWORD_TAG_MAXIMUM_BYTE_COUNT = 96;
-
 struct PasswordVerdict
 {
-    bool currentMatches;
-    bool needsMigration;
+    bool current_matches;
+    bool needs_migration;
 }
 
 struct Argon2Parameters
 {
-    long memoryKibibytes;
-    long timeCost;
+    long memory_kibibytes;
+    long time_cost;
     long parallelism;
 }
 
-fn long getTheCurrentTime()
+fn long get_the_current_time()
 {
     return (long)time::now() / (long)time::SEC;
 }
 
-fn bool fillTheRandomBytes(char[] destinationBytes)
+fn bool fill_the_random_bytes(char[] destination_bytes)
 {
-    return @ok(entropy::fill(destinationBytes));
-}
-
-fn bool compareTheBytesInConstantTime(char[] leftBytes, char[] rightBytes)
-{
-    if (leftBytes.len != rightBytes.len)
+    if (catch entropy::fill(destination_bytes))
     {
         return false;
     }
-    return crypto::safe_compare(leftBytes.ptr, rightBytes.ptr, leftBytes.len);
+    return true;
 }
 
-fn bool readTheCappedDigitNumberFromTheSpan(String numberSpan, sz maximumDigitCount, long* outNumber)
+fn bool compare_the_bytes_in_constant_time(char[] left_bytes, char[] right_bytes)
 {
-    if (numberSpan.len == 0 || numberSpan.len > maximumDigitCount)
+    if (left_bytes.len != right_bytes.len)
     {
         return false;
     }
-    foreach (char character : numberSpan)
+    return crypto::safe_compare(left_bytes.ptr, right_bytes.ptr, left_bytes.len);
+}
+
+fn bool read_the_capped_digit_number_from_the_span(String number_span, sz maximum_digit_count, long* out_number)
+{
+    if (number_span.len == 0 || number_span.len > maximum_digit_count)
+    {
+        return false;
+    }
+    foreach (char character : number_span)
     {
         if (!character.is_digit())
         {
             return false;
         }
     }
-    if (try long parsedNumber = numberSpan.to_long())
-    {
-        *outNumber = parsedNumber;
-        return true;
-    }
-    return false;
-}
-
-fn int readTheBase64ValueForTheCharacter(char character)
-{
-    int tableValue = base64::STANDARD.reverse[character];
-    if (tableValue < 0 || tableValue > 63)
-    {
-        return -1;
-    }
-    return tableValue;
-}
-
-fn bool decodeTheBase64Span(String fieldSpan, bool needsPaddedText, char[] destinationBytes, sz* outByteCount)
-{
-    uint bitBuffer = 0;
-    sz bufferedBitCount = 0;
-    sz writtenByteCount = 0;
-    sz paddingCharacterCount = 0;
-    foreach (char character : fieldSpan)
-    {
-        if (character == '=')
-        {
-            paddingCharacterCount++;
-            continue;
-        }
-        if (paddingCharacterCount > 0)
-        {
-            return false;
-        }
-        int sixBitValue = readTheBase64ValueForTheCharacter(character);
-        if (sixBitValue < 0)
-        {
-            return false;
-        }
-        bitBuffer = (bitBuffer << 6) | (uint)sixBitValue;
-        bufferedBitCount += 6;
-        if (bufferedBitCount >= 8)
-        {
-            if (writtenByteCount >= destinationBytes.len)
-            {
-                return false;
-            }
-            bufferedBitCount -= 8;
-            destinationBytes[writtenByteCount++] = (char)((bitBuffer >> bufferedBitCount) & 0xFF);
-        }
-    }
-    if (bufferedBitCount > 0 && (bitBuffer & (((uint)1 << bufferedBitCount) - 1)) != 0)
+    long? number = number_span.to_long();
+    if (catch number)
     {
         return false;
     }
-    if (needsPaddedText)
-    {
-        sz dataByteCount = fieldSpan.len - paddingCharacterCount;
-        sz remainderByteCount = dataByteCount % 4;
-        sz neededPaddingCount = remainderByteCount == 0 ? 0 : 4 - remainderByteCount;
-        if (paddingCharacterCount != neededPaddingCount)
-        {
-            return false;
-        }
-    }
-    else if (paddingCharacterCount > 0 || fieldSpan.len % 4 == 1)
-    {
-        return false;
-    }
-    *outByteCount = writtenByteCount;
+    *out_number = number;
     return true;
 }
 
-fn bool runTheArgon2idComparison(String passwordText, long memoryKibibytes, long timeCost, long parallelism, String saltSpan, String tagSpan, sz minimumTagByteCount, bool needsPaddedText)
+fn int read_the_base64_value_for_the_character(char character)
 {
-    char[PASSWORD_SALT_MAXIMUM_BYTE_COUNT] saltBytes;
-    char[PASSWORD_TAG_MAXIMUM_BYTE_COUNT] tagBytes;
-    char[PASSWORD_TAG_MAXIMUM_BYTE_COUNT] derivedBytes;
-    sz saltByteCount = 0;
-    sz tagByteCount = 0;
-    bool saltDecoded = decodeTheBase64Span(saltSpan, needsPaddedText, saltBytes[..], &saltByteCount);
-    bool tagDecoded = decodeTheBase64Span(tagSpan, needsPaddedText, tagBytes[..], &tagByteCount);
-    if (!saltDecoded || !tagDecoded || tagByteCount < minimumTagByteCount || tagByteCount < 16 || saltByteCount != PASSWORD_SALT_BYTE_COUNT || parallelism != PASSWORD_ARGON2_PARALLELISM)
+    int table_value = base64::STANDARD.reverse[character];
+    if (table_value > 63)
+    {
+        return -1;
+    }
+    return table_value;
+}
+
+fn bool decode_the_base64_span(String field_span, bool needs_padded, char[] destination_bytes, sz* out_byte_count)
+{
+    uint bit_buffer = 0;
+    sz buffered_bit_count = 0;
+    sz written_byte_count = 0;
+    sz padding_character_count = 0;
+    for (sz character_index = 0; character_index < field_span.len; character_index++)
+    {
+        char character = field_span[character_index];
+        if (character == '=')
+        {
+            padding_character_count++;
+            continue;
+        }
+        if (padding_character_count > 0)
+        {
+            return false;
+        }
+        int six_bit_value = read_the_base64_value_for_the_character(character);
+        if (six_bit_value < 0)
+        {
+            return false;
+        }
+        bit_buffer = (bit_buffer << 6) | (uint)six_bit_value;
+        buffered_bit_count += 6;
+        if (buffered_bit_count >= 8)
+        {
+            if (written_byte_count >= destination_bytes.len)
+            {
+                return false;
+            }
+            buffered_bit_count -= 8;
+            destination_bytes[written_byte_count++] = (char)((bit_buffer >> buffered_bit_count) & 0xFF);
+        }
+    }
+    if (buffered_bit_count > 0 && (bit_buffer & (((uint)1 << buffered_bit_count) - 1)) != 0)
     {
         return false;
     }
-    if (memoryKibibytes < 8 || timeCost < 1)
+    if (needs_padded)
+    {
+        sz data_byte_count = field_span.len - padding_character_count;
+        sz remainder_byte_count = data_byte_count % 4;
+        sz needed_padding_count = remainder_byte_count == 0 ? 0 : 4 - remainder_byte_count;
+        if (padding_character_count != needed_padding_count)
+        {
+            return false;
+        }
+    }
+    else if (padding_character_count > 0 || field_span.len % 4 == 1)
     {
         return false;
     }
-    Argon2Options options = { .algorithm = Argon2Algorithm.ARGON2_ID, .salt = saltBytes[:saltByteCount], .lanes = (uint)parallelism, .mem_size = (uint)memoryKibibytes, .iterations = (uint)timeCost };
-    argon2::hash_raw(derivedBytes[:tagByteCount], passwordText, options);
-    return compareTheBytesInConstantTime(derivedBytes[:tagByteCount], tagBytes[:tagByteCount]);
+    *out_byte_count = written_byte_count;
+    return true;
 }
 
-fn void readOneParameterSegment(String segmentSpan, Argon2Parameters* outParameters, bool* outKnownValueWasInvalid, bool* outUnknownSegmentSeen, bool* outUnknownNameSeen)
+fn bool run_the_argon2id_comparison(String password, long memory_kibibytes, long time_cost, long parallelism, String salt_span, String tag_span, sz minimum_tag_byte_count, bool needs_padded)
 {
-    sz? equalsOffset = segmentSpan.index_of_char('=');
-    if (catch equalsOffset)
+    char[PASSWORD_SALT_MAXIMUM_BYTE_COUNT] salt_bytes;
+    char[PASSWORD_TAG_MAXIMUM_BYTE_COUNT] tag_bytes;
+    char[PASSWORD_TAG_MAXIMUM_BYTE_COUNT] derived_bytes;
+    sz salt_byte_count = 0;
+    sz tag_byte_count = 0;
+    bool salt_decoded = decode_the_base64_span(salt_span, needs_padded, salt_bytes[..], &salt_byte_count);
+    bool tag_decoded = decode_the_base64_span(tag_span, needs_padded, tag_bytes[..], &tag_byte_count);
+    if (!salt_decoded || !tag_decoded || tag_byte_count < minimum_tag_byte_count || tag_byte_count < 16 || salt_byte_count != PASSWORD_SALT_BYTE_COUNT || parallelism != PASSWORD_ARGON2_PARALLELISM)
     {
-        *outUnknownSegmentSeen = true;
+        return false;
+    }
+    if (memory_kibibytes < 8 || time_cost < 1)
+    {
+        return false;
+    }
+    Argon2Options options = { .algorithm = Argon2Algorithm.ARGON2_ID, .salt = salt_bytes[:salt_byte_count], .lanes = (uint)parallelism, .mem_size = (uint)memory_kibibytes, .iterations = (uint)time_cost };
+    argon2::hash_raw(derived_bytes[:tag_byte_count], password, options);
+    return compare_the_bytes_in_constant_time(derived_bytes[:tag_byte_count], tag_bytes[:tag_byte_count]);
+}
+
+fn void read_one_parameter_segment(String segment_span, Argon2Parameters* out_parameters, bool* out_known_value_was_invalid, bool* out_unknown_segment_seen, bool* out_unknown_name_seen)
+{
+    sz? equals_index = segment_span.index_of_char('=');
+    if (catch equals_index)
+    {
+        *out_unknown_segment_seen = true;
         return;
     }
-    String nameSpan = segmentSpan[:equalsOffset];
-    String valueSpan = segmentSpan[equalsOffset + 1..];
-    if (nameSpan.len != 1 || (nameSpan[0] != 'm' && nameSpan[0] != 't' && nameSpan[0] != 'p'))
+    String name_span = segment_span[:equals_index];
+    String value_span = segment_span[equals_index + 1..];
+    if (name_span.len != 1 || (name_span[0] != 'm' && name_span[0] != 't' && name_span[0] != 'p'))
     {
-        *outUnknownNameSeen = true;
+        *out_unknown_name_seen = true;
         return;
     }
-    long parameterNumber = 0;
-    if (!readTheCappedDigitNumberFromTheSpan(valueSpan, 9, &parameterNumber))
+    long parameter_number = 0;
+    if (!read_the_capped_digit_number_from_the_span(value_span, 9, &parameter_number))
     {
-        *outKnownValueWasInvalid = true;
+        *out_known_value_was_invalid = true;
         return;
     }
-    switch (nameSpan[0])
+    switch (name_span[0])
     {
-        case 'm': outParameters.memoryKibibytes = parameterNumber;
-        case 't': outParameters.timeCost = parameterNumber;
-        default: outParameters.parallelism = parameterNumber;
+        case 'm': out_parameters.memory_kibibytes = parameter_number;
+        case 't': out_parameters.time_cost = parameter_number;
+        default: out_parameters.parallelism = parameter_number;
     }
 }
 
-fn void readTheArgon2Parameters(String parametersSpan, Argon2Parameters* outParameters, bool* outKnownValueWasInvalid, bool* outUnknownSegmentSeen, bool* outUnknownNameSeen)
+fn void read_the_argon2_parameters(String parameters_span, Argon2Parameters* out_parameters, bool* out_known_value_was_invalid, bool* out_unknown_segment_seen, bool* out_unknown_name_seen)
 {
-    outParameters.memoryKibibytes = PASSWORD_ARGON2_MEMORY_IN_KIBIBYTES;
-    outParameters.timeCost = PASSWORD_ARGON2_TIME_COST;
-    outParameters.parallelism = PASSWORD_ARGON2_PARALLELISM;
-    *outKnownValueWasInvalid = false;
-    *outUnknownSegmentSeen = false;
-    *outUnknownNameSeen = false;
-    Splitter parameterSplitter = parametersSpan.tokenize_all(",");
-    while (try String segmentSpan = parameterSplitter.next())
+    out_parameters.memory_kibibytes = PASSWORD_ARGON2_MEMORY_IN_KIBIBYTES;
+    out_parameters.time_cost = PASSWORD_ARGON2_TIME_COST;
+    out_parameters.parallelism = PASSWORD_ARGON2_PARALLELISM;
+    *out_known_value_was_invalid = false;
+    *out_unknown_segment_seen = false;
+    *out_unknown_name_seen = false;
+    String[] parameter_segments = parameters_span.split(tmem, ",");
+    foreach (String segment_span : parameter_segments)
     {
-        readOneParameterSegment(segmentSpan, outParameters, outKnownValueWasInvalid, outUnknownSegmentSeen, outUnknownNameSeen);
+        read_one_parameter_segment(segment_span, out_parameters, out_known_value_was_invalid, out_unknown_segment_seen, out_unknown_name_seen);
     }
 }
 
-fn bool checkIfTheArgon2ParametersRaisedAFlag(String parametersSpan, Argon2Parameters* outParameters)
+fn bool check_if_the_argon2_parameters_raised_a_flag(String parameters_span, Argon2Parameters* out_parameters)
 {
-    bool knownValueWasInvalid = false;
-    bool unknownSegmentSeen = false;
-    bool unknownNameSeen = false;
-    readTheArgon2Parameters(parametersSpan, outParameters, &knownValueWasInvalid, &unknownSegmentSeen, &unknownNameSeen);
-    return knownValueWasInvalid || unknownSegmentSeen || unknownNameSeen;
+    bool known_value_was_invalid = false;
+    bool unknown_segment_seen = false;
+    bool unknown_name_seen = false;
+    read_the_argon2_parameters(parameters_span, out_parameters, &known_value_was_invalid, &unknown_segment_seen, &unknown_name_seen);
+    return known_value_was_invalid || unknown_segment_seen || unknown_name_seen;
 }
 
-fn PasswordVerdict getTheFailedVerdict()
+fn PasswordVerdict get_the_failed_verdict()
 {
-    PasswordVerdict failedVerdict = { .currentMatches = false, .needsMigration = false };
-    return failedVerdict;
+    PasswordVerdict failed_verdict = { .current_matches = false, .needs_migration = false };
+    return failed_verdict;
 }
 
-fn PasswordVerdict checkThePhcText(String passwordText, String storedText)
+fn PasswordVerdict check_the_phc(String password, String stored)
 {
-    String[6] fieldSpans;
-    String[]? splitFieldSpans = storedText.split_to_buffer("$", fieldSpans[..]);
-    if (catch splitFieldSpans)
+    String[6] field_spans;
+    String[]? field_slots_maybe = stored.split_to_buffer("$", field_spans[..]);
+    if (catch field_slots_maybe)
     {
-        return getTheFailedVerdict();
+        return get_the_failed_verdict();
     }
-    if (splitFieldSpans.len != 6 || fieldSpans[1] != LEGACY_ALGORITHM_TEXT || fieldSpans[2] != PHC_VERSION_TEXT)
+    String[] field_slots = field_slots_maybe;
+    if (field_slots.len != 6 || field_slots[1] != LEGACY_ALGORITHM_TEXT || field_slots[2] != PHC_VERSION_TEXT)
     {
-        return getTheFailedVerdict();
+        return get_the_failed_verdict();
     }
     Argon2Parameters parameters;
-    if (checkIfTheArgon2ParametersRaisedAFlag(fieldSpans[3], &parameters))
+    if (check_if_the_argon2_parameters_raised_a_flag(field_slots[3], &parameters))
     {
-        return getTheFailedVerdict();
+        return get_the_failed_verdict();
     }
-    bool matches = runTheArgon2idComparison(passwordText, parameters.memoryKibibytes, parameters.timeCost, parameters.parallelism, fieldSpans[4], fieldSpans[5], 0, false);
-    bool isBelowCurrentCost = parameters.memoryKibibytes < PASSWORD_ARGON2_MEMORY_IN_KIBIBYTES || parameters.timeCost < PASSWORD_ARGON2_TIME_COST;
-    PasswordVerdict verdict = { .currentMatches = matches, .needsMigration = matches && isBelowCurrentCost };
+    bool matches = run_the_argon2id_comparison(password, parameters.memory_kibibytes, parameters.time_cost, parameters.parallelism, field_slots[4], field_slots[5], 0, false);
+    bool is_below_current_cost = parameters.memory_kibibytes < PASSWORD_ARGON2_MEMORY_IN_KIBIBYTES || parameters.time_cost < PASSWORD_ARGON2_TIME_COST;
+    PasswordVerdict verdict = { .current_matches = matches, .needs_migration = matches && is_below_current_cost };
     return verdict;
 }
 
-fn PasswordVerdict checkTheLegacyText(String passwordText, String storedText)
+fn PasswordVerdict check_the_legacy(String password, String stored)
 {
-    String[4] fieldSpans;
-    String[]? splitFieldSpans = storedText.split_to_buffer("$", fieldSpans[..]);
-    if (catch splitFieldSpans)
+    String[4] field_spans;
+    String[]? field_slots_maybe = stored.split_to_buffer("$", field_spans[..]);
+    if (catch field_slots_maybe)
     {
-        return getTheFailedVerdict();
+        return get_the_failed_verdict();
     }
-    if (splitFieldSpans.len != 4 || fieldSpans[0] != LEGACY_ALGORITHM_TEXT)
+    String[] field_slots = field_slots_maybe;
+    if (field_slots.len != 4 || field_slots[0] != LEGACY_ALGORITHM_TEXT)
     {
-        return getTheFailedVerdict();
+        return get_the_failed_verdict();
     }
     Argon2Parameters parameters;
-    checkIfTheArgon2ParametersRaisedAFlag(fieldSpans[1], &parameters);
-    bool matches = runTheArgon2idComparison(passwordText, parameters.memoryKibibytes, parameters.timeCost, parameters.parallelism, fieldSpans[2], fieldSpans[3], PASSWORD_ARGON2_TAG_BYTE_COUNT, true);
-    PasswordVerdict verdict = { .currentMatches = matches, .needsMigration = true };
+    check_if_the_argon2_parameters_raised_a_flag(field_slots[1], &parameters);
+    bool matches = run_the_argon2id_comparison(password, parameters.memory_kibibytes, parameters.time_cost, parameters.parallelism, field_slots[2], field_slots[3], PASSWORD_ARGON2_TAG_BYTE_COUNT, true);
+    PasswordVerdict verdict = { .current_matches = matches, .needs_migration = true };
     return verdict;
 }
 
-fn bool readTheDeadlineNumberFromTheSpan(String numberSpan, long* outNumber)
+fn bool read_the_deadline_number_from_the_span(String number_span, long* out_number)
 {
-    return readTheCappedDigitNumberFromTheSpan(numberSpan, 18, outNumber);
+    return read_the_capped_digit_number_from_the_span(number_span, 18, out_number);
 }
 
-fn String? peelTheTemporaryEnvelopes(String storedText)
+fn String? peel_the_temporary_envelopes(String stored)
 {
-    while (storedText.starts_with(PASSWORD_TEMPORARY_PREFIX_TEXT))
+    while (stored.starts_with(PASSWORD_TEMPORARY_PREFIX_TEXT))
     {
-        String envelopeText = storedText[PASSWORD_TEMPORARY_PREFIX_TEXT.len..];
-        sz? separatorOffset = envelopeText.index_of_char(':');
-        if (catch separatorOffset)
+        String envelope = stored[PASSWORD_TEMPORARY_PREFIX_TEXT.len..];
+        sz? separator_index = envelope.index_of_char(':');
+        if (catch separator_index)
         {
             return PASSWORD_REFUSED~;
         }
-        String deadlineSpan = envelopeText[:separatorOffset];
-        long deadlineSeconds = 0;
-        if (!readTheDeadlineNumberFromTheSpan(deadlineSpan, &deadlineSeconds) || getTheCurrentTime() > deadlineSeconds)
+        String deadline_span = envelope[:separator_index];
+        long deadline_seconds = 0;
+        if (!read_the_deadline_number_from_the_span(deadline_span, &deadline_seconds) || get_the_current_time() > deadline_seconds)
         {
             return PASSWORD_REFUSED~;
         }
-        storedText = envelopeText[separatorOffset + 1..];
+        stored = envelope[separator_index + 1..];
     }
-    return storedText;
+    return stored;
 }
 
-fn PasswordVerdict checkThePassword(String passwordText, String storedText)
+fn PasswordVerdict check_the_password(String password, String stored)
 {
-    String? peeledText = peelTheTemporaryEnvelopes(storedText);
-    if (catch peeledText)
+    String? peeled_maybe = peel_the_temporary_envelopes(stored);
+    if (catch peeled_maybe)
     {
-        return getTheFailedVerdict();
+        return get_the_failed_verdict();
     }
-    if (peeledText.len == 0 || passwordText.len == 0)
+    String peeled = peeled_maybe;
+    if (peeled.len == 0 || password.len == 0)
     {
-        return getTheFailedVerdict();
+        return get_the_failed_verdict();
     }
-    if (peeledText.starts_with(PASSWORD_LOCKED_PREFIX_TEXT))
+    if (peeled.starts_with(PASSWORD_LOCKED_PREFIX_TEXT))
     {
-        return getTheFailedVerdict();
+        return get_the_failed_verdict();
     }
-    if (peeledText.starts_with("$"))
+    if (peeled.starts_with("$"))
     {
-        return checkThePhcText(passwordText, peeledText);
+        return check_the_phc(password, peeled);
     }
-    if (peeledText.starts_with("argon2id$"))
+    if (peeled.starts_with("argon2id$"))
     {
-        return checkTheLegacyText(passwordText, peeledText);
+        return check_the_legacy(password, peeled);
     }
-    return getTheFailedVerdict();
+    return get_the_failed_verdict();
 }
 
-fn String? createThePasswordHash(String passwordText)
+fn String? create_the_password_hash(String password)
 {
-    char[PASSWORD_SALT_BYTE_COUNT] saltBytes;
-    if (!fillTheRandomBytes(saltBytes[..]))
+    char[PASSWORD_SALT_BYTE_COUNT] salt_bytes;
+    if (!fill_the_random_bytes(salt_bytes[..]))
     {
         return PASSWORD_REFUSED~;
     }
-    char[PASSWORD_ARGON2_TAG_BYTE_COUNT] tagBytes;
-    Argon2Options options = { .algorithm = Argon2Algorithm.ARGON2_ID, .salt = saltBytes[..], .lanes = (uint)PASSWORD_ARGON2_PARALLELISM, .mem_size = (uint)PASSWORD_ARGON2_MEMORY_IN_KIBIBYTES, .iterations = (uint)PASSWORD_ARGON2_TIME_COST };
-    argon2::hash_raw(tagBytes[..], passwordText, options);
-    String saltText = base64::tencode(saltBytes[..], base64::NO_PAD);
-    String tagText = base64::tencode(tagBytes[..], base64::NO_PAD);
-    mem::zero_volatile(saltBytes[..]);
-    mem::zero_volatile(tagBytes[..]);
-    return string::tformat("%s%s$%s", PHC_HASH_PREFIX_TEXT, saltText, tagText);
+    char[PASSWORD_ARGON2_TAG_BYTE_COUNT] tag_bytes;
+    Argon2Options options = { .algorithm = Argon2Algorithm.ARGON2_ID, .salt = salt_bytes[..], .lanes = (uint)PASSWORD_ARGON2_PARALLELISM, .mem_size = (uint)PASSWORD_ARGON2_MEMORY_IN_KIBIBYTES, .iterations = (uint)PASSWORD_ARGON2_TIME_COST };
+    argon2::hash_raw(tag_bytes[..], password, options);
+    String salt = base64::tencode(salt_bytes[..], base64::NO_PAD);
+    String tag = base64::tencode(tag_bytes[..], base64::NO_PAD);
+    mem::zero_volatile(salt_bytes[..]);
+    mem::zero_volatile(tag_bytes[..]);
+    return string::tformat("%s%s$%s", PHC_HASH_PREFIX_TEXT, salt, tag);
 }
 
-fn String createTheSecretDigestText(String secretText)
+fn String create_the_secret_digest(String secret)
 {
-    char[32] digestBytes = sha256::hash(secretText);
-    String digestText = hex::tencode(digestBytes[..]);
-    mem::zero_volatile(digestBytes[..]);
-    return digestText;
+    char[32] digest_bytes = sha256::hash(secret);
+    String digest = hex::tencode(digest_bytes[..]);
+    mem::zero_volatile(digest_bytes[..]);
+    return digest;
 }
 
-fn String? createTheResetLinkSecret()
+fn String? create_the_reset_link_secret()
 {
-    char[PASSWORD_RESET_LINK_SECRET_BYTE_COUNT] secretBytes;
-    if (!fillTheRandomBytes(secretBytes[..]))
+    char[PASSWORD_RESET_LINK_SECRET_BYTE_COUNT] secret_bytes;
+    if (!fill_the_random_bytes(secret_bytes[..]))
     {
         return PASSWORD_REFUSED~;
     }
-    String secretText = hex::tencode(secretBytes[..]);
-    mem::zero_volatile(secretBytes[..]);
-    return secretText;
+    String secret = hex::tencode(secret_bytes[..]);
+    mem::zero_volatile(secret_bytes[..]);
+    return secret;
 }
 
-fn String signTheResetLinkSecret(long deadlineUnixSeconds, String secretText)
+fn String sign_the_reset_link_secret(long deadline_unix_seconds, String secret)
 {
-    String digestText = createTheSecretDigestText(secretText);
-    return string::tformat("%s%d:%s", PASSWORD_RESET_LINK_PREFIX_TEXT, deadlineUnixSeconds, digestText);
+    String digest = create_the_secret_digest(secret);
+    return string::tformat("%s%d:%s", PASSWORD_RESET_LINK_PREFIX_TEXT, deadline_unix_seconds, digest);
 }
 
-fn bool checkIfTheResetLinkSecretMatches(String envelopeText, String secretText)
+fn bool check_if_the_reset_link_secret_matches(String envelope, String secret)
 {
-    if (!envelopeText.starts_with(PASSWORD_RESET_LINK_PREFIX_TEXT))
+    if (!envelope.starts_with(PASSWORD_RESET_LINK_PREFIX_TEXT))
     {
         return false;
     }
-    String restText = envelopeText[PASSWORD_RESET_LINK_PREFIX_TEXT.len..];
-    sz? separatorOffset = restText.index_of_char(':');
-    if (catch separatorOffset)
+    String rest = envelope[PASSWORD_RESET_LINK_PREFIX_TEXT.len..];
+    sz? separator_index = rest.index_of_char(':');
+    if (catch separator_index)
     {
         return false;
     }
-    String deadlineSpan = restText[:separatorOffset];
-    long deadlineSeconds = 0;
-    if (!readTheDeadlineNumberFromTheSpan(deadlineSpan, &deadlineSeconds) || getTheCurrentTime() > deadlineSeconds)
+    String deadline_span = rest[:separator_index];
+    long deadline_seconds = 0;
+    if (!read_the_deadline_number_from_the_span(deadline_span, &deadline_seconds) || get_the_current_time() > deadline_seconds)
     {
         return false;
     }
-    String expectedDigestText = createTheSecretDigestText(secretText);
-    String storedDigestText = restText[separatorOffset + 1..];
-    if (storedDigestText.len != expectedDigestText.len)
+    String expected_digest = create_the_secret_digest(secret);
+    String stored_digest = rest[separator_index + 1..];
+    if (stored_digest.len != expected_digest.len)
     {
         return false;
     }
-    return compareTheBytesInConstantTime(storedDigestText, expectedDigestText);
+    return compare_the_bytes_in_constant_time(stored_digest, expected_digest);
 }

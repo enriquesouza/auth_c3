@@ -1,334 +1,292 @@
-module auth;
-
+module foundation::auth;
 import std::encoding::base64;
-excuse TOKEN_REFUSED;
 import std::encoding::hex;
 import std::hash::hmac;
 import std::hash::sha256;
-
-alias hmacSha256 = hmac::hash{Sha256, 32, 64};
+excuse TOKEN_REFUSED;
+alias hmac_sha256 = hmac::hash{Sha256, 32, 64};
 
 const long SESSION_TOKEN_LIFETIME_SECONDS = 604800;
-const String DEFAULT_SESSION_COOKIE_NAME_TEXT = "auth";
-const String DEFAULT_SESSION_COOKIE_PATH_TEXT = "/";
-const String DEFAULT_SESSION_COOKIE_SAME_SITE_TEXT = "Lax";
+const String SESSION_COOKIE_NAME_TEXT = "auth";
 const sz SESSION_TOKEN_MAXIMUM_TEXT_BYTES = 256;
 const sz SESSION_TOKEN_PART_MAXIMUM_COUNT = 5;
 const String ACTOR_BEARER_PREFIX_TEXT = "Bearer ";
 const sz ACTOR_BEARER_PREFIX_BYTE_COUNT = 7;
+const String ACTOR_COOKIE_NAME_EQUALS_TEXT = "auth=";
 const sz SIGNATURE_BASE64URL_LENGTH = 43;
-
-struct SessionCookieOptions
-{
-    String nameText;
-    String pathText;
-    String sameSiteText;
-    bool isHttpOnly;
-    bool isSecure;
-}
-
-fn SessionCookieOptions createTheDefaultSessionCookieOptions()
-{
-    SessionCookieOptions cookieOptions;
-    cookieOptions.nameText = DEFAULT_SESSION_COOKIE_NAME_TEXT;
-    cookieOptions.pathText = DEFAULT_SESSION_COOKIE_PATH_TEXT;
-    cookieOptions.sameSiteText = DEFAULT_SESSION_COOKIE_SAME_SITE_TEXT;
-    cookieOptions.isHttpOnly = true;
-    cookieOptions.isSecure = true;
-    return cookieOptions;
-}
-
 struct TokenKeys
 {
-    char[] keyBytes;
+    char[] key_bytes;
 }
 
 struct Session
 {
-    long clientId;
-    long epoch;
+    long client_id;
+    long token_version;
 }
 
-fn TokenKeys* createTheTokenKeys(String keyText)
+fn TokenKeys* create_the_token_keys(String key)
 {
-    TokenKeys* tokenKeys = mem::new(TokenKeys);
-    if (keyText.len > 0)
-    {
-        tokenKeys.keyBytes = keyText.copy(mem);
-    }
-    return tokenKeys;
+    TokenKeys* token_keys = mem::new(TokenKeys);
+    token_keys.key_bytes = alloc::alloc_array(mem, char, key.len);
+    token_keys.key_bytes[..] = key[..];
+    return token_keys;
 }
 
-fn void disposeTheTokenKeys(TokenKeys* tokenKeys)
+fn void dispose_the_token_keys(TokenKeys* token_keys)
 {
-    if (tokenKeys == null)
+    if (token_keys == null)
     {
         return;
     }
-    mem::zero_volatile(tokenKeys.keyBytes[..]);
-    if (tokenKeys.keyBytes.len > 0)
-    {
-        alloc::free(mem, (void*)tokenKeys.keyBytes.ptr);
-    }
-    tokenKeys.keyBytes = {};
-    mem::free((void*)tokenKeys);
+    mem::zero_volatile(token_keys.key_bytes[..]);
+    alloc::free(mem, (void*)token_keys.key_bytes.ptr);
+    token_keys.key_bytes = {};
+    mem::free((void*)token_keys);
 }
 
-fn void signThePayloadIntoTheBuffer(TokenKeys* tokenKeys, String tokenPayloadText, DString* signatureBuffer)
+fn void sign_the_payload_into_the_buffer(TokenKeys* token_keys, String token_payload, DString* signature_buffer)
 {
-    if (tokenKeys == null || signatureBuffer == null)
+    if (token_keys == null || signature_buffer == null)
     {
         return;
     }
-    char[32] signatureBytes = hmacSha256(tokenKeys.keyBytes[..], tokenPayloadText);
-    signatureBuffer.append(base64::tencode(signatureBytes[..], base64::NO_PAD, &base64::URL));
+    char[32] signature_bytes = hmac_sha256(token_keys.key_bytes[..], token_payload);
+    signature_buffer.append(base64::tencode(signature_bytes[..], base64::NO_PAD, &base64::URL));
 }
 
-fn bool checkIfTheTokenTextMatchesInConstantTime(String presentedTokenText, String expectedTokenText)
+fn bool check_if_the_token_text_matches_in_constant_time(String presented_token, String expected_token)
 {
-    if (presentedTokenText.len != expectedTokenText.len)
+    if (presented_token.len != expected_token.len)
     {
         return false;
     }
-    return compareTheBytesInConstantTime(presentedTokenText, expectedTokenText);
+    return compare_the_bytes_in_constant_time(presented_token, expected_token);
 }
 
-fn bool checkIfTheHmacSignatureTextMatches(String manifestText, String receivedSignatureText, String secretText)
+fn bool check_if_the_hmac_signature_text_matches(String manifest, String received_signature, String secret)
 {
-    if (secretText.len == 0 || receivedSignatureText.len == 0)
+    if (secret.len == 0 || received_signature.len == 0)
     {
         return false;
     }
-    char[32] computedBytes = hmacSha256(secretText, manifestText);
-    String computedText = hex::tencode(computedBytes[..]);
-    if (receivedSignatureText.len != computedText.len)
+    char[32] computed_bytes = hmac_sha256(secret, manifest);
+    String computed = hex::tencode(computed_bytes[..]);
+    if (received_signature.len != computed.len)
     {
         return false;
     }
-    return compareTheBytesInConstantTime(computedText, receivedSignatureText);
+    return compare_the_bytes_in_constant_time(computed, received_signature);
 }
 
-fn String? createTheSessionToken(TokenKeys* tokenKeys, long clientId, long epoch)
+fn String? create_the_session_token(TokenKeys* token_keys, long client_id, long token_version)
 {
-    if (tokenKeys == null)
+    if (token_keys == null)
     {
         return TOKEN_REFUSED~;
     }
-    long expirySeconds = getTheCurrentTime() + SESSION_TOKEN_LIFETIME_SECONDS;
-    String tokenPayloadText = string::tformat("v1.%d.%d.%d", clientId, epoch, expirySeconds);
-    DString signatureBuilder;
-    signatureBuilder.tinit();
-    signThePayloadIntoTheBuffer(tokenKeys, tokenPayloadText, &signatureBuilder);
-    String signatureText = signatureBuilder.str_view();
-    if (signatureText.len != SIGNATURE_BASE64URL_LENGTH)
+    long expiry_seconds = get_the_current_time() + SESSION_TOKEN_LIFETIME_SECONDS;
+    String token_payload = string::tformat("v1.%d.%d.%d", client_id, token_version, expiry_seconds);
+    DString signature_builder;
+    signature_builder.tinit();
+    sign_the_payload_into_the_buffer(token_keys, token_payload, &signature_builder);
+    String signature = signature_builder.str_view();
+    if (signature.len != SIGNATURE_BASE64URL_LENGTH)
     {
         return TOKEN_REFUSED~;
     }
-    return string::tformat("%s.%s", tokenPayloadText, signatureText);
+    return string::tformat("%s.%s", token_payload, signature);
 }
 
 struct TokenParts
 {
-    String[SESSION_TOKEN_PART_MAXIMUM_COUNT] partSpans;
-    sz partCount;
-    sz lastDotPosition;
+    String[SESSION_TOKEN_PART_MAXIMUM_COUNT] part_spans;
+    sz part_count;
+    sz last_dot_position;
 }
 
-fn void splitTheTokenIntoParts(String tokenText, TokenParts* outParts)
+fn void split_the_token_into_parts(String token, TokenParts* out_parts)
 {
-    outParts.partCount = 0;
-    outParts.lastDotPosition = 0;
-    String[]? splitSpans = tokenText.split_to_buffer(".", outParts.partSpans[..]);
-    if (catch splitSpans)
+    *out_parts = { };
+    String[]? parts_maybe = token.split_to_buffer(".", out_parts.part_spans[..]);
+    if (catch parts_maybe)
     {
         return;
     }
-    outParts.partCount = splitSpans.len;
-    if (outParts.partCount > 1 && outParts.partCount <= SESSION_TOKEN_PART_MAXIMUM_COUNT)
+    String[] parts = parts_maybe;
+    out_parts.part_count = parts.len;
+    if (parts.len > 1 && parts.len <= SESSION_TOKEN_PART_MAXIMUM_COUNT)
     {
-        sz? lastDotPosition = tokenText.rindex_of_char('.');
-        if (catch lastDotPosition)
-        {
-            return;
-        }
-        outParts.lastDotPosition = lastDotPosition;
+        out_parts.last_dot_position = token.len - parts[parts.len - 1].len - 1;
     }
 }
 
-fn bool readTheWholeNumberFromTheSpan(String numberSpan, long* outNumber)
+fn bool read_the_whole_number_from_the_span(String number_span, long* out_number)
 {
-    sz startIndex = 0;
-    if (numberSpan.len > 0 && numberSpan[0] == '-')
+    sz digit_start_index = 0;
+    if (number_span.len > 0 && (number_span[0] == '+' || number_span[0] == '-'))
     {
-        startIndex = 1;
+        digit_start_index = 1;
     }
-    String digitSpan = numberSpan[startIndex..];
-    if (digitSpan.len == 0)
+    if (number_span.len == digit_start_index)
     {
         return false;
     }
-    foreach (char character : digitSpan)
+    foreach (char character : number_span[digit_start_index..])
     {
         if (!character.is_digit())
         {
             return false;
         }
     }
-    if (try long parsedNumber = numberSpan.to_long())
+    long? parsed_number = number_span.to_long();
+    if (catch parsed_number)
     {
-        *outNumber = parsedNumber;
-        return true;
+        return false;
     }
-    return false;
+    *out_number = parsed_number;
+    return true;
 }
 
-fn bool checkIfTheSignatureMatches(TokenKeys* tokenKeys, String tokenPayloadText, String signatureText)
+fn bool check_if_the_signature_matches(TokenKeys* token_keys, String token_payload, String signature)
 {
-    if (tokenPayloadText.len == 0 || tokenPayloadText.len >= 96)
+    if (token_payload.len == 0 || token_payload.len >= 96)
     {
         return false;
     }
-    DString expectedBuilder;
-    expectedBuilder.tinit();
-    signThePayloadIntoTheBuffer(tokenKeys, tokenPayloadText, &expectedBuilder);
-    String expectedSignatureText = expectedBuilder.str_view();
-    if (expectedSignatureText.len != signatureText.len)
+    DString expected_builder;
+    expected_builder.tinit();
+    sign_the_payload_into_the_buffer(token_keys, token_payload, &expected_builder);
+    String expected_signature = expected_builder.str_view();
+    if (expected_signature.len != signature.len)
     {
         return false;
     }
-    return compareTheBytesInConstantTime(expectedSignatureText, signatureText);
+    return compare_the_bytes_in_constant_time(expected_signature, signature);
 }
 
-fn bool checkTheSessionToken(TokenKeys* tokenKeys, String tokenText, Session* outSession)
+fn bool check_the_session_token(TokenKeys* token_keys, String token, Session* out_session)
 {
-    if (tokenKeys == null || outSession == null)
+    if (token_keys == null || out_session == null)
     {
         return false;
     }
-    if (tokenText.len == 0 || tokenText.len > SESSION_TOKEN_MAXIMUM_TEXT_BYTES)
+    if (token.len == 0 || token.len > SESSION_TOKEN_MAXIMUM_TEXT_BYTES)
     {
         return false;
     }
     TokenParts parts;
-    splitTheTokenIntoParts(tokenText, &parts);
-    if (parts.partSpans[0] != "v1")
+    split_the_token_into_parts(token, &parts);
+    if (parts.part_count == 0 || parts.part_spans[0] != "v1")
     {
         return false;
     }
-    bool hasEpochPart = parts.partCount == 5;
-    bool hasLegacyShape = parts.partCount == 4;
-    if (!hasEpochPart && !hasLegacyShape)
+    bool has_epoch_part = parts.part_count == 5;
+    bool has_legacy_shape = parts.part_count == 4;
+    if (!has_epoch_part && !has_legacy_shape)
     {
         return false;
     }
-    sz signaturePartIndex = hasEpochPart ? 4 : 3;
-    sz expiryPartIndex = hasEpochPart ? 3 : 2;
-    if (!checkIfTheSignatureMatches(tokenKeys, tokenText[:parts.lastDotPosition], parts.partSpans[signaturePartIndex]))
+    sz signature_part_index = has_epoch_part ? 4 : 3;
+    sz expiry_part_index = has_epoch_part ? 3 : 2;
+    if (!check_if_the_signature_matches(token_keys, token[:parts.last_dot_position], parts.part_spans[signature_part_index]))
     {
         return false;
     }
-    long expirySeconds = 0;
-    if (!readTheWholeNumberFromTheSpan(parts.partSpans[expiryPartIndex], &expirySeconds) || getTheCurrentTime() >= expirySeconds)
+    long expiry_seconds = 0;
+    if (!read_the_whole_number_from_the_span(parts.part_spans[expiry_part_index], &expiry_seconds) || get_the_current_time() >= expiry_seconds)
     {
         return false;
     }
-    long clientId = 0;
-    if (!readTheWholeNumberFromTheSpan(parts.partSpans[1], &clientId))
+    long client_id = 0;
+    if (!read_the_whole_number_from_the_span(parts.part_spans[1], &client_id))
     {
         return false;
     }
-    long epoch = 0;
-    if (hasEpochPart && !readTheWholeNumberFromTheSpan(parts.partSpans[2], &epoch))
+    long token_version = 0;
+    if (has_epoch_part && !read_the_whole_number_from_the_span(parts.part_spans[2], &token_version))
     {
         return false;
     }
-    outSession.clientId = clientId;
-    outSession.epoch = epoch;
+    out_session.client_id = client_id;
+    out_session.token_version = token_version;
     return true;
 }
 
-fn String writeTheCookieHeaderText(String tokenText, long maximumAgeSeconds, SessionCookieOptions cookieOptions)
+fn String write_the_cookie_header(String token, long maximum_age_seconds, bool is_development)
 {
-    return string::tformat("%s=%s%s%s%s; Max-Age=%d%s",
-        cookieOptions.nameText, tokenText,
-        cookieOptions.pathText.len > 0 ? string::tformat("; Path=%s", cookieOptions.pathText) : "",
-        cookieOptions.isHttpOnly ? "; HttpOnly" : "",
-        cookieOptions.sameSiteText.len > 0 ? string::tformat("; SameSite=%s", cookieOptions.sameSiteText) : "",
-        maximumAgeSeconds,
-        cookieOptions.isSecure ? "; Secure" : "");
+    return string::tformat("%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d%s", SESSION_COOKIE_NAME_TEXT, token, maximum_age_seconds, is_development ? "" : "; Secure");
 }
 
-fn String createTheSessionCookie(String tokenText, SessionCookieOptions cookieOptions)
+fn String create_the_session_cookie(String token, bool is_development)
 {
-    return writeTheCookieHeaderText(tokenText, SESSION_TOKEN_LIFETIME_SECONDS, cookieOptions);
+    return write_the_cookie_header(token, SESSION_TOKEN_LIFETIME_SECONDS, is_development);
 }
 
-fn String createTheExpiredSessionCookie(SessionCookieOptions cookieOptions)
+fn String create_the_expired_session_cookie(bool is_development)
 {
-    return writeTheCookieHeaderText("", 0, cookieOptions);
+    return write_the_cookie_header("", 0, is_development);
 }
 
-fn String? readTheTokenFromTheCookieText(String cookieHeaderText, String cookieNameText, char[] destinationText)
+fn String? read_the_token_from_the_cookie(String cookie_header, char[] destination)
 {
-    sz nameByteCount = cookieNameText.len;
-    Splitter cookiePairSplitter = cookieHeaderText.tokenize_all(";");
-    while (try String cookiePairText = cookiePairSplitter.next())
+    sz name_byte_count = ACTOR_COOKIE_NAME_EQUALS_TEXT.len;
+    String[] cookie_pairs = cookie_header.split(tmem, ";");
+    foreach (String cookie_pair : cookie_pairs)
     {
-        String trimmedPairText = cookiePairText.trim();
-        if (trimmedPairText.len > nameByteCount + 1
-            && trimmedPairText[nameByteCount] == '='
-            && trimmedPairText[:nameByteCount] == cookieNameText)
+        String trimmed_pair = cookie_pair.trim();
+        if (trimmed_pair.len > name_byte_count && trimmed_pair[:name_byte_count] == ACTOR_COOKIE_NAME_EQUALS_TEXT)
         {
-            String cookieValueText = trimmedPairText[nameByteCount + 1..];
-            if (cookieValueText.len >= destinationText.len)
+            String cookie_value = trimmed_pair[name_byte_count..];
+            if (cookie_value.len >= destination.len)
             {
                 return TOKEN_REFUSED~;
             }
-            destinationText[:cookieValueText.len] = cookieValueText[..];
-            destinationText[cookieValueText.len] = '\0';
-            return (String)destinationText[:cookieValueText.len];
+            destination[:cookie_value.len] = cookie_value[..];
+            destination[cookie_value.len] = '\0';
+            return (String)destination[:cookie_value.len];
         }
     }
     return TOKEN_REFUSED~;
 }
 
-fn String? readTheTokenFromTheAuthorizationText(String authorizationText, char[] destinationText)
+fn String? read_the_token_from_the_authorization(String authorization, char[] destination)
 {
-    if (authorizationText.len <= ACTOR_BEARER_PREFIX_BYTE_COUNT || !checkIfTheTextStartsWithIgnoringCase(authorizationText, ACTOR_BEARER_PREFIX_TEXT))
+    if (authorization.len <= ACTOR_BEARER_PREFIX_BYTE_COUNT || !check_if_the_text_starts_with_ignoring_case(authorization, ACTOR_BEARER_PREFIX_TEXT))
     {
         return TOKEN_REFUSED~;
     }
-    String tokenText = authorizationText[ACTOR_BEARER_PREFIX_BYTE_COUNT..].trim();
-    if (tokenText.len == 0 || tokenText.len >= destinationText.len)
+    String token = authorization[ACTOR_BEARER_PREFIX_BYTE_COUNT..].trim();
+    if (token.len == 0 || token.len >= destination.len)
     {
         return TOKEN_REFUSED~;
     }
-    destinationText[:tokenText.len] = tokenText[..];
-    destinationText[tokenText.len] = '\0';
-    return (String)destinationText[:tokenText.len];
+    destination[:token.len] = token[..];
+    destination[token.len] = '\0';
+    return (String)destination[:token.len];
 }
 
-fn bool checkIfTheTextStartsWithIgnoringCase(String text, String prefixText)
+fn bool check_if_the_text_starts_with_ignoring_case(String text, String prefix)
 {
-    if (text.len < prefixText.len)
+    if (text.len < prefix.len)
     {
         return false;
     }
-    return text[:prefixText.len].compare_to_ignore_case(prefixText) == 0;
+    return text[:prefix.len].compare_to_ignore_case(prefix) == 0;
 }
 
-fn String? readTheTokenTextFromTheHeaderValues(String cookieHeaderText, String authorizationHeaderText, String cookieNameText, char[] destinationText)
+fn String? read_the_token_text_from_the_header_values(String cookie_header, String authorization_header, char[] destination)
 {
-    if (cookieHeaderText.len > 0)
+    if (cookie_header.len > 0)
     {
-        if (try cookieToken = readTheTokenFromTheCookieText(cookieHeaderText, cookieNameText, destinationText))
+        if (try String cookie_token = read_the_token_from_the_cookie(cookie_header, destination))
         {
-            return cookieToken;
+            return cookie_token;
         }
     }
-    if (authorizationHeaderText.len == 0)
+    if (authorization_header.len == 0)
     {
         return TOKEN_REFUSED~;
     }
-    return readTheTokenFromTheAuthorizationText(authorizationHeaderText, destinationText);
+    return read_the_token_from_the_authorization(authorization_header, destination);
 }

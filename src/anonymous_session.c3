@@ -1,80 +1,91 @@
-module auth;
-
+module foundation::auth;
 import std::encoding::base64;
 excuse SESSION_REFUSED;
 import std::encoding::hex;
 
+
 const long ANONYMOUS_SESSION_LIFETIME_SECONDS = 300;
+
+
 const String ANONYMOUS_SESSION_TOKEN_KEY_TEXT = "token";
 const String ANONYMOUS_SESSION_EXPIRES_IN_KEY_TEXT = "expires_in";
-const sz ANONYMOUS_SESSION_IDENTIFIER_HEX_DIGIT_COUNT = 32;
-const sz ANONYMOUS_SESSION_SIGNATURE_BASE64URL_LENGTH = 43;
 
+
+const sz ANONYMOUS_SESSION_IDENTIFIER_HEX_DIGIT_COUNT = 32;
+
+
+const sz ANONYMOUS_SESSION_SIGNATURE_BASE64URL_LENGTH = 43;
 struct IssuedAnonymousSession
 {
-    String anonymousIdText;
-    long issuedAtSeconds;
-    long expiresAtSeconds;
-    String tokenText;
+    String anonymous_id;
+    long issued_at_seconds;
+    long expires_at_seconds;
+    String token;
 }
 
-fn String? generateTheAnonymousIdentifierText()
+
+fn String? generate_the_anonymous_identifier()
 {
-    char[16] randomBytes;
-    if (!fillTheRandomBytes(randomBytes[..]))
+    char[16] random_bytes;
+    if (!fill_the_random_bytes(random_bytes[..]))
     {
         return SESSION_REFUSED~;
     }
-    randomBytes[6] = (char)((randomBytes[6] & 0x0F) | 0x40);
-    randomBytes[8] = (char)((randomBytes[8] & 0x3F) | 0x80);
-    String hexadecimalText = hex::tencode(randomBytes[..]);
-    mem::zero_volatile(randomBytes[..]);
-    return string::tformat("%s-%s-%s-%s-%s", hexadecimalText[:8], hexadecimalText[8:4], hexadecimalText[12:4], hexadecimalText[16:4], hexadecimalText[20:ANONYMOUS_SESSION_IDENTIFIER_HEX_DIGIT_COUNT - 20]);
+    random_bytes[6] = (char)((random_bytes[6] & 0x0F) | 0x40);
+    random_bytes[8] = (char)((random_bytes[8] & 0x3F) | 0x80);
+    String hexadecimal = hex::tencode(random_bytes[..]);
+    mem::zero_volatile(random_bytes[..]);
+
+    return string::tformat("%s-%s-%s-%s-%s", hexadecimal[:8], hexadecimal[8:4], hexadecimal[12:4], hexadecimal[16:4], hexadecimal[20:ANONYMOUS_SESSION_IDENTIFIER_HEX_DIGIT_COUNT - 20]);
 }
 
-fn bool createTheAnonymousSession(TokenKeys* tokenKeys, IssuedAnonymousSession* outIssuedSession)
+
+fn bool create_the_anonymous_session(TokenKeys* token_keys, IssuedAnonymousSession* out_issued_session)
 {
-    if (tokenKeys == null || outIssuedSession == null)
+    if (token_keys == null || out_issued_session == null)
     {
         return false;
     }
-    String? anonymousIdText = generateTheAnonymousIdentifierText();
-    if (catch anonymousIdText)
+    String? anonymous_id_maybe = generate_the_anonymous_identifier();
+    if (catch anonymous_id_maybe)
     {
         return false;
     }
-    long issuedAtSeconds = getTheCurrentTime();
-    long expiresAtSeconds = issuedAtSeconds + ANONYMOUS_SESSION_LIFETIME_SECONDS;
-    String payloadText = string::tformat("{\"anonymous_id\":\"%s\",\"issued_at\":%d,\"expires_at\":%d}", anonymousIdText, issuedAtSeconds, expiresAtSeconds);
-    if (payloadText.len == 0)
+    String anonymous_id = anonymous_id_maybe;
+    long issued_at_seconds = get_the_current_time();
+    long expires_at_seconds = issued_at_seconds + ANONYMOUS_SESSION_LIFETIME_SECONDS;
+
+    String payload = string::tformat("{\"anonymous_id\":\"%s\",\"issued_at\":%d,\"expires_at\":%d}", anonymous_id, issued_at_seconds, expires_at_seconds);
+    if (payload.len == 0)
     {
         return false;
     }
-    DString signatureBuilder;
-    signatureBuilder.tinit();
-    signThePayloadIntoTheBuffer(tokenKeys, payloadText, &signatureBuilder);
-    String signatureText = signatureBuilder.str_view();
-    if (signatureText.len != ANONYMOUS_SESSION_SIGNATURE_BASE64URL_LENGTH)
+    DString signature_builder;
+    signature_builder.tinit();
+    sign_the_payload_into_the_buffer(token_keys, payload, &signature_builder);
+    String signature = signature_builder.str_view();
+    if (signature.len != ANONYMOUS_SESSION_SIGNATURE_BASE64URL_LENGTH)
     {
         return false;
     }
-    String encodedPayloadText = base64::tencode(payloadText, base64::NO_PAD, &base64::URL);
-    if (encodedPayloadText.len == 0)
+    String encoded_payload = base64::tencode(payload, base64::NO_PAD, &base64::URL);
+    if (encoded_payload.len == 0)
     {
         return false;
     }
-    outIssuedSession.anonymousIdText = anonymousIdText;
-    outIssuedSession.issuedAtSeconds = issuedAtSeconds;
-    outIssuedSession.expiresAtSeconds = expiresAtSeconds;
-    outIssuedSession.tokenText = string::tformat("%s.%s", encodedPayloadText, signatureText);
+    out_issued_session.anonymous_id = anonymous_id;
+    out_issued_session.issued_at_seconds = issued_at_seconds;
+    out_issued_session.expires_at_seconds = expires_at_seconds;
+    out_issued_session.token = string::tformat("%s.%s", encoded_payload, signature);
     return true;
 }
 
-fn void writeTheAnonymousSessionBodyToTheBuffer(IssuedAnonymousSession* issuedSession, DString* bodyBuffer)
+
+fn void write_the_anonymous_session_body_to_the_buffer(IssuedAnonymousSession* issued_session, DString* body_buffer)
 {
-    if (issuedSession == null || bodyBuffer == null)
+    if (issued_session == null || body_buffer == null)
     {
         return;
     }
-    bodyBuffer.appendf("{\"%s\":\"%s\",\"%s\":%d}", ANONYMOUS_SESSION_TOKEN_KEY_TEXT, issuedSession.tokenText, ANONYMOUS_SESSION_EXPIRES_IN_KEY_TEXT, ANONYMOUS_SESSION_LIFETIME_SECONDS);
+    body_buffer.appendf("{\"%s\":\"%s\",\"%s\":%d}", ANONYMOUS_SESSION_TOKEN_KEY_TEXT, issued_session.token, ANONYMOUS_SESSION_EXPIRES_IN_KEY_TEXT, ANONYMOUS_SESSION_LIFETIME_SECONDS);
 }

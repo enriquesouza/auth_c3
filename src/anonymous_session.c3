@@ -1,5 +1,8 @@
 module foundation::auth;
+import std::atomic;
+import std::crypto::entropy;
 import std::encoding::base64;
+import std::thread;
 excuse SESSION_REFUSED;
 import std::encoding::hex;
 
@@ -15,6 +18,47 @@ const sz ANONYMOUS_SESSION_IDENTIFIER_HEX_DIGIT_COUNT = 32;
 
 
 const sz ANONYMOUS_SESSION_SIGNATURE_BASE64URL_LENGTH = 43;
+
+const sz ANONYMOUS_IDENTIFIER_RANDOM_POOL_BYTE_COUNT = 65536;
+const sz ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT = 16;
+
+char[ANONYMOUS_IDENTIFIER_RANDOM_POOL_BYTE_COUNT] the_identifier_random_pool;
+Atomic{sz} the_identifier_random_pool_cursor = { .data = ANONYMOUS_IDENTIFIER_RANDOM_POOL_BYTE_COUNT };
+Atomic{int} the_identifier_random_pool_refilling = { .data = 0 };
+
+fn bool read_the_identifier_random_bytes(char[] destination)
+{
+    while (true)
+    {
+        sz window_start = the_identifier_random_pool_cursor.add(ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT);
+        if (window_start + ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT <= ANONYMOUS_IDENTIFIER_RANDOM_POOL_BYTE_COUNT)
+        {
+            for (sz byte_index = 0; byte_index < ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT; byte_index++)
+            {
+                destination[byte_index] = the_identifier_random_pool[window_start + byte_index];
+            }
+            return true;
+        }
+        int refilling_state = 0;
+        if (the_identifier_random_pool_refilling.compare_exchange(&refilling_state, 1))
+        {
+            bool pool_filled = false;
+            if (try entropy::fill(&the_identifier_random_pool))
+            {
+                the_identifier_random_pool_cursor.store(0);
+                pool_filled = true;
+            }
+            the_identifier_random_pool_refilling.store(0);
+            if (!pool_filled)
+            {
+                return false;
+            }
+            continue;
+        }
+        thread::yield();
+    }
+}
+
 struct IssuedAnonymousSession
 {
     String anonymous_id;
@@ -27,7 +71,7 @@ struct IssuedAnonymousSession
 fn String? generate_the_anonymous_identifier()
 {
     char[16] random_bytes;
-    if (!fill_the_random_bytes(random_bytes[..]))
+    if (!read_the_identifier_random_bytes(random_bytes[..]))
     {
         return SESSION_REFUSED~;
     }

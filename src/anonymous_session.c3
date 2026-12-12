@@ -4,7 +4,7 @@ import std::crypto::entropy;
 import std::encoding::base64;
 import std::thread;
 excuse SESSION_REFUSED;
-import std::encoding::hex;
+import std::math::uuid;
 
 
 const long ANONYMOUS_SESSION_LIFETIME_SECONDS = 300;
@@ -33,10 +33,7 @@ fn bool read_the_identifier_random_bytes(char[] destination)
         sz window_start = the_identifier_random_pool_cursor.add(ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT);
         if (window_start + ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT <= ANONYMOUS_IDENTIFIER_RANDOM_POOL_BYTE_COUNT)
         {
-            for (sz byte_index = 0; byte_index < ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT; byte_index++)
-            {
-                destination[byte_index] = the_identifier_random_pool[window_start + byte_index];
-            }
+            mem::copy(destination[:ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT].ptr, &the_identifier_random_pool[window_start], ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT);
             return true;
         }
         int refilling_state = 0;
@@ -77,10 +74,10 @@ fn String? generate_the_anonymous_identifier()
     }
     random_bytes[6] = (char)((random_bytes[6] & 0x0F) | 0x40);
     random_bytes[8] = (char)((random_bytes[8] & 0x3F) | 0x80);
-    String hexadecimal = hex::tencode(random_bytes[..]);
+    String formatted_identifier = ((Uuid*)&random_bytes).to_string(tmem);
     mem::zero_volatile(random_bytes[..]);
 
-    return string::tformat("%s-%s-%s-%s-%s", hexadecimal[:8], hexadecimal[8:4], hexadecimal[12:4], hexadecimal[16:4], hexadecimal[20:ANONYMOUS_SESSION_IDENTIFIER_HEX_DIGIT_COUNT - 20]);
+    return formatted_identifier;
 }
 
 

@@ -80,70 +80,69 @@ fn bool read_the_capped_digit_number_from_the_span(String number_span, sz maximu
     return true;
 }
 
-fn int read_the_base64_value_for_the_character(char character)
-{
-    int table_value = base64::STANDARD.reverse[character];
-    if (table_value > 63)
-    {
-        return -1;
-    }
-    return table_value;
-}
-
 fn bool decode_the_base64_span(String field_span, bool needs_padded, char[] destination_bytes, sz* out_byte_count)
 {
-    uint bit_buffer = 0;
-    sz buffered_bit_count = 0;
-    sz written_byte_count = 0;
-    sz padding_character_count = 0;
-    for (sz character_index = 0; character_index < field_span.len; character_index++)
-    {
-        char character = field_span[character_index];
-        if (character == '=')
-        {
-            padding_character_count++;
-            continue;
-        }
-        if (padding_character_count > 0)
-        {
-            return false;
-        }
-        int six_bit_value = read_the_base64_value_for_the_character(character);
-        if (six_bit_value < 0)
-        {
-            return false;
-        }
-        bit_buffer = (bit_buffer << 6) | (uint)six_bit_value;
-        buffered_bit_count += 6;
-        if (buffered_bit_count >= 8)
-        {
-            if (written_byte_count >= destination_bytes.len)
-            {
-                return false;
-            }
-            buffered_bit_count -= 8;
-            destination_bytes[written_byte_count++] = (char)((bit_buffer >> buffered_bit_count) & 0xFF);
-        }
-    }
-    if (buffered_bit_count > 0 && (bit_buffer & (((uint)1 << buffered_bit_count) - 1)) != 0)
-    {
-        return false;
-    }
+    char padding = base64::NO_PAD;
     if (needs_padded)
     {
-        sz data_byte_count = field_span.len - padding_character_count;
-        sz remainder_byte_count = data_byte_count % 4;
-        sz needed_padding_count = remainder_byte_count == 0 ? 0 : 4 - remainder_byte_count;
-        if (padding_character_count != needed_padding_count)
-        {
-            return false;
-        }
+        padding = base64::DEFAULT_PAD;
     }
-    else if (padding_character_count > 0 || field_span.len % 4 == 1)
+    sz? expected_len = base64::decode_len(field_span.len, padding);
+    if (catch expected_len)
     {
         return false;
     }
-    *out_byte_count = written_byte_count;
+    if (expected_len > destination_bytes.len)
+    {
+        return false;
+    }
+    char[]? decoded_bytes = base64::decode_into(destination_bytes, field_span, padding);
+    if (catch decoded_bytes)
+    {
+        return false;
+    }
+    if (field_span.len > 0)
+    {
+        if (needs_padded)
+        {
+            if (field_span[^1] == '=')
+            {
+                if (field_span[^2] == '=')
+                {
+                    if ((base64::STANDARD.reverse[field_span[^3]] & 0x0F) != 0)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    if ((base64::STANDARD.reverse[field_span[^2]] & 0x03) != 0)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        else
+        {
+            sz remainder = field_span.len % 4;
+            if (remainder == 2)
+            {
+                if ((base64::STANDARD.reverse[field_span[^1]] & 0x0F) != 0)
+                {
+                    return false;
+                }
+            }
+            if (remainder == 3)
+            {
+                if ((base64::STANDARD.reverse[field_span[^1]] & 0x03) != 0)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    *out_byte_count = decoded_bytes.len;
     return true;
 }
 
@@ -335,11 +334,10 @@ fn String? create_the_password_hash(String password)
     char[PASSWORD_ARGON2_TAG_BYTE_COUNT] tag_bytes;
     Argon2Options options = { .algorithm = Argon2Algorithm.ARGON2_ID, .salt = salt_bytes[..], .lanes = (uint)PASSWORD_ARGON2_PARALLELISM, .mem_size = (uint)PASSWORD_ARGON2_MEMORY_IN_KIBIBYTES, .iterations = (uint)PASSWORD_ARGON2_TIME_COST };
     argon2::hash_raw(tag_bytes[..], password, options);
-    String salt = base64::tencode(salt_bytes[..], base64::NO_PAD);
-    String tag = base64::tencode(tag_bytes[..], base64::NO_PAD);
+    String encoded = argon2::tencode(tag_bytes[..], options);
     mem::zero_volatile(salt_bytes[..]);
     mem::zero_volatile(tag_bytes[..]);
-    return string::tformat("%s%s$%s", PHC_HASH_PREFIX_TEXT, salt, tag);
+    return encoded;
 }
 
 fn String create_the_secret_digest(String secret)

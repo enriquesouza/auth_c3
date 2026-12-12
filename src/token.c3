@@ -28,8 +28,7 @@ struct Session
 fn TokenKeys* create_the_token_keys(String key)
 {
     TokenKeys* token_keys = mem::new(TokenKeys);
-    token_keys.key_bytes = alloc::alloc_array(mem, char, key.len);
-    token_keys.key_bytes[..] = key[..];
+    token_keys.key_bytes = mem::@clone_slice((char[])key);
     return token_keys;
 }
 
@@ -235,9 +234,9 @@ fn String? read_the_token_from_the_cookie(String cookie_header, char[] destinati
     foreach (String cookie_pair : cookie_pairs)
     {
         String trimmed_pair = cookie_pair.trim();
-        if (trimmed_pair.len > name_byte_count && trimmed_pair[:name_byte_count] == ACTOR_COOKIE_NAME_EQUALS_TEXT)
+        if (trimmed_pair.starts_with(ACTOR_COOKIE_NAME_EQUALS_TEXT) && trimmed_pair.len > name_byte_count)
         {
-            String cookie_value = trimmed_pair[name_byte_count..];
+            String cookie_value = trimmed_pair.strip_prefix(ACTOR_COOKIE_NAME_EQUALS_TEXT);
             if (cookie_value.len >= destination.len)
             {
                 return TOKEN_REFUSED~;

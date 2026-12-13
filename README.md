@@ -1,127 +1,194 @@
 # auth_c3
 
-Credential mechanics for [C3](https://c3-lang.org): HMAC session tokens, anonymous-session issuance, and Argon2id password hashing/verification.
+Self-contained authentication and cryptographic primitives for [C3](https://c3-lang.org) (`0.8.x`): Argon2id password hashing/verification, HMAC-SHA256 session tokens, HttpOnly session cookies, short-lived anonymous sessions, password-reset envelopes, and constant-time comparisons.
 
-Pure stdlib — `std::crypto::argon2`, `std::crypto::entropy`, `std::hash::hmac{Sha256, 32, 64}`, `std::hash::sha256`, `std::encoding::{base64, hex}`, `std::time`. No C libraries, no dependencies.
+- **Zero external dependencies**: Uses only the C3 standard library (`std::crypto::argon2`, `std::crypto::entropy`, `std::hash::hmac`, `std::hash::sha256`, `std::encoding::{base64, hex}`, `std::time`). No OpenSSL or libsodium required.
+- **Constant-time verification**: All HMAC signatures, digests, and tokens are compared without early exits (`crypto::safe_compare`).
+- **Fail-closed parsing**: Every malformed shape, expired timestamp, wrong key, or non-canonical Base64 padding fails safely with false/refusal faults (`TOKEN_REFUSED`, `SESSION_REFUSED`, `PASSWORD_REFUSED`).
+- **Lean 4 formally verified**: Parser invariants and envelope state machines are backed by 190 public (279 total) Lean 4 theorems and 2,663 conformance vectors ([`proofs/`](./proofs/README.md)).
 
-The package is `auth_c3.c3l`; the module stays `foundation::auth`. Keys and configuration travel as parameters — the library carries no environment, no request type, no storage and no domain concepts. Every identifier a token carries (`client_id`, `token_version`, the anonymous id) is opaque to these engines: they sign what they are given and answer what they read back.
+---
 
-## Doors
+## Download & Install
 
-```c3
-import foundation::auth;
+### Option A — Add to your C3 project (prebuilt `.c3l` package)
 
-@pool()
+Download [`auth_c3.c3l`](https://github.com/enriquesouza/auth_c3/releases/download/v0.1.0/auth_c3.c3l) into your project's `lib/` folder:
+
+```sh
+mkdir -p lib
+curl -fSL https://github.com/enriquesouza/auth_c3/releases/download/v0.1.0/auth_c3.c3l -o lib/auth_c3.c3l
+```
+
+Register `lib/` and `"auth_c3"` in your `project.json`:
+
+```json
 {
-    TokenKeys* keys = create_the_token_keys(key_text);        // heap copy; zeroed on dispose
-
-    // passwords
-    String? hash_text = create_the_password_hash(password_text);
-    PasswordVerdict verdict = check_the_password(presented_text, stored_text);
-    if (verdict.current_matches && verdict.needs_migration) { /* rehash */ }
-
-    // session tokens
-    String? token_text = create_the_session_token(keys, client_id, token_version);
-    Session session;
-    if (check_the_session_token(keys, presented_text, &session)) { /* session.client_id / .token_version */ }
-
-    // anonymous sessions
-    IssuedAnonymousSession issued;
-    if (create_the_anonymous_session(keys, &issued)) { /* issued.token, .anonymous_id, .expires_at_seconds */ }
-
-    dispose_the_token_keys(keys);
-};
+  "dependency-search-paths": [ "lib" ],
+  "dependencies": [ "auth_c3" ]
+}
 ```
 
-Answers ride the caller's `@pool()` — request-scoped memory dies with the scope in one bulk release. The keys are the exception: `create_the_token_keys` heap-copies them for a longer lifetime, and `dispose_the_token_keys` zeroes the bytes (`mem::zero_volatile`) before freeing.
+Then `import foundation::auth;` in your C3 modules.
 
-## Session tokens
+### Option B — Build from source
 
+```sh
+git clone https://github.com/enriquesouza/auth_c3
+cd auth_c3
+
+c3c build            # Outputs build/auth_c3.c3l
+c3c test             # Runs all 27 tests (self-contained, no DB or network)
+c3c benchmark bench  # Runs -O3 native benchmarks
 ```
-v1.{client_id}.{token_version}.{expiry}.{hmac-sha256-base64url}
-```
 
-Signed with the `TokenKeys` bytes (HMAC-SHA-256, unpadded base64url, 43 characters). The signature length is enforced on sign — a truncated tail never ships — and verification compares in constant time. `check_the_session_token` refuses tampered signatures and payloads, expired tokens (an expiry of exactly now is expired), the wrong key, and every malformed shape; the whole token is capped at 256 bytes and 5 parts. Legacy 4-part tokens (`v1.{client_id}.{expiry}.{signature}`, no version field) verify at `token_version = 0` during the compatibility window.
+---
 
-Cookies are the frozen wire, with `Secure` as the only parameter:
+## Quick Start
 
 ```c3
-String cookie = create_the_session_cookie(token_text, is_development);
-// auth=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800[; Secure]
-String expired = create_the_expired_session_cookie(is_development);
-// auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0[; Secure]
+module example;
+
+import foundation::auth;
+import std::io;
+
+fn void main()
+{
+	TokenKeys* keys = auth::create_the_token_keys("replace-with-32-plus-byte-signing-secret");
+	if (keys == null)
+	{
+		return;
+	}
+	// Zeros key memory with mem::zero_volatile before freeing
+	defer auth::dispose_the_token_keys(keys);
+
+	@pool()
+	{
+		// 1. Hash and verify a password (Argon2id PHC)
+		String? stored_hash = auth::create_the_password_hash("correct-horse-battery-staple");
+		if (try hash_text = stored_hash)
+		{
+			PasswordVerdict verdict = auth::check_the_password("correct-horse-battery-staple", hash_text);
+			if (verdict.current_matches)
+			{
+				// 2. Issue and verify an HMAC-SHA256 session token
+				if (try token = auth::create_the_session_token(keys, 42, 1))
+				{
+					Session session;
+					if (auth::check_the_session_token(keys, token, &session))
+					{
+						io::printfn("Authenticated client_id=%d token_version=%d", session.client_id, session.token_version);
+					}
+				}
+			}
+		}
+	};
+}
 ```
 
-`read_the_token_text_from_the_header_values(cookie_header_text, authorization_header_text, destination)` reads header values, never a request type: the `auth=` Cookie pair first, then `Authorization: Bearer …` (prefix compared case-insensitively). The token is copied NUL-terminated into the caller's bounded destination; an oversized or absent value answers the `TOKEN_REFUSED` fault. `read_the_token_from_the_cookie` and `read_the_token_from_the_authorization` are the single-header doors.
+---
 
-`check_if_the_token_text_matches_in_constant_time` is the generic constant-time text door, and `check_if_the_hmac_signature_text_matches(manifest, received_signature_hex, secret)` is the webhook-style door: hex HMAC-SHA-256 over a manifest, compared in constant time. `sign_the_payload_into_the_buffer` appends the base64url signature of any payload.
+## Implementation Examples
 
-## Anonymous sessions
+### 1. Password verification with automatic hash migration
+
+`check_the_password` returns a `PasswordVerdict { bool current_matches; bool needs_migration; }`, supporting current PHC hashes, legacy padded hashes, time-limited temporary wrappers (`tmp:`), reset envelopes (`rst:`), and locked accounts (`!locked$`):
+
+```c3
+PasswordVerdict verdict = auth::check_the_password(submitted_password, user.password_hash);
+if (!verdict.current_matches)
+{
+	// Reject login (never inspect which check failed)
+	return;
+}
+if (verdict.needs_migration)
+{
+	// Re-hash using current Argon2id parameters (m=19456, t=2, p=1) and persist
+	if (try upgraded_hash = auth::create_the_password_hash(submitted_password))
+	{
+		save_new_hash(user.id, upgraded_hash);
+	}
+}
+```
+
+| Stored Format | Shape | `needs_migration` on match |
+| --- | --- | --- |
+| Current PHC | `$argon2id$v=19$m=19456,t=2,p=1$<salt>$<tag>` | `false` (or `true` if `m`/`t` below current cost) |
+| Legacy hash | `argon2id$m=…,t=…,p=1$<padded-salt>$<padded-tag>` | `true` |
+| Temporary password | `tmp:<unix-deadline>:<inner-hash>` (nestable) | Inherits inner verdict |
+| Locked sentinel | `!locked$...` | Always refused (`current_matches = false`) |
+
+### 2. HTTP session cookies & header extraction
+
+`auth_c3` formats `HttpOnly; SameSite=Lax` cookies (`Max-Age=604800`, adding `; Secure` when `is_development == false`) and parses session tokens from either `Cookie` (`auth=...`) or `Authorization: Bearer ...` headers:
+
+```c3
+// Issuing a Set-Cookie value
+bool is_dev = false;
+String set_cookie_value = auth::create_the_session_cookie(token, is_dev);
+// "auth=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800; Secure"
+
+// Logging out / clearing cookie
+String clear_cookie_value = auth::create_the_expired_session_cookie(is_dev);
+
+// Extracting token on an incoming request (checks cookie first, then bearer)
+char[auth::SESSION_TOKEN_MAXIMUM_TEXT_BYTES] token_buf;
+if (try presented = auth::read_the_token_text_from_the_header_values(cookie_hdr, auth_hdr, token_buf[..]))
+{
+	Session session;
+	if (auth::check_the_session_token(keys, presented, &session))
+	{
+		// session.client_id and session.token_version are valid and unexpired
+	}
+}
+```
+
+### 3. Short-lived anonymous sessions (300 s TTL)
+
+Issue signed guest tokens containing a random UUID v4 identifier (`36` chars) and ready-to-send JSON response payload:
 
 ```c3
 IssuedAnonymousSession issued;
-if (create_the_anonymous_session(keys, &issued))
+if (auth::create_the_anonymous_session(keys, &issued))
 {
-    // issued.anonymous_id       — UUID v4 text, 36 bytes, lowercase hex
-    // issued.issued_at_seconds  — now
-    // issued.expires_at_seconds — now + 300
-    // issued.token              — base64url(payload) "." base64url(signature)
+	DString json_body;
+	json_body.tinit();
+	auth::write_the_anonymous_session_body_to_the_buffer(&issued, &json_body);
+	// Writes: {"token":"<base64url>.<sig>","expires_in":300}
+	// Use issued.anonymous_id, issued.expires_at_seconds, and json_body.str_view()
+}
+```
+
+### 4. Password reset links & HMAC webhook verification
+
+```c3
+// Create and store a password-reset envelope in the user's record
+if (try secret = auth::create_the_reset_link_secret()) // 64 lowercase hex chars (32 random bytes)
+{
+	long deadline = auth::get_the_current_time() + 1800; // Valid for 30 minutes
+	String stored_envelope = auth::sign_the_reset_link_secret(deadline, secret);
+	// Send `secret` via email; store only `stored_envelope` ("rst:<deadline>:<sha256-hex>")
+
+	// Later when user submits `secret`:
+	if (auth::check_if_the_reset_link_secret_matches(stored_envelope, secret))
+	{
+		// Secret matches and deadline has not passed
+	}
 }
 
-DString body;
-body.tinit();
-write_the_anonymous_session_body_to_the_buffer(&issued, &body);
-// {"token":"…","expires_in":300}
+// Webhook HMAC-SHA256 verification (hex signature vs secret)
+bool valid_webhook = auth::check_if_the_hmac_signature_text_matches(payload_manifest, header_hex_sig, webhook_secret);
 ```
 
-The payload is the JSON byte stream in declaration order — `{"anonymous_id":"…","issued_at":…,"expires_at":…}` — signed with the same `TokenKeys` as a session token. The lifetime is 300 seconds (`ANONYMOUS_SESSION_LIFETIME`) and the response body spells it as `expires_in`. `generate_the_anonymous_identifier()` answers the 36-byte UUID v4 text (version nibble `4`, variant `8`/`9`/`a`/`b`), or `SESSION_REFUSED` when entropy fails. The module only issues — verification and gating live above it.
+---
 
-## Passwords
+## Security & Memory Model
 
-`create_the_password_hash` writes the current PHC format:
+- **Request/temp arena**: Functions returning `String` allocate inside `@pool()` (`tmem`).
+- **Heap keys**: `TokenKeys` is the single heap-allocated handle; `dispose_the_token_keys` scrubs key bytes using `mem::zero_volatile` before freeing.
+- **No implicit globals**: Signing secrets, deadlines, and client IDs are passed explicitly.
 
-```
-$argon2id$v=19$m=19456,t=2,p=1$<salt-22>$<tag-43>
-```
-
-Argon2id v=0x13, m=19456 KiB, t=2, p=1, a fresh random 16-byte salt per hash, a 32-byte tag, unpadded standard base64 parts.
-
-`check_the_password` answers a `PasswordVerdict` (`current_matches` + `needs_migration`) for every stored shape, in the frozen order — envelopes, blank checks, lock sentinel, PHC, legacy, fail closed:
-
-| shape | spelling |
-|---|---|
-| current PHC hash | `$argon2id$v=19$m=…,t=…,p=1$<salt>$<tag>` (unpadded base64) |
-| legacy hash | `argon2id$m=…,t=…,p=1$<salt>$<tag>` (padded canonical base64) |
-| temporary envelope | `tmp:<deadline>:<inner>` — nestable; every peel checks its own deadline |
-| reset-link envelope | `rst:<deadline>:<sha256-hex>` |
-| lock sentinel | `!locked$…` — refuses everything |
-
-- The m/t/p triple rides inside each stored hash; verification never consults configuration. `p` must be 1, `m` at least 8, `t` at least 1. A PHC hash below the current cost answers `needs_migration` on a match.
-- The legacy shape always answers `needs_migration` — rehash it on the next successful login.
-- The base64 decode of stored fields is a dual-mode decoder: unpadded PHC mode and padded legacy mode, both refusing non-zero trailing bits, data after padding, and non-canonical padding. Everything else fails closed.
-- Digit caps are the grammar: an 18-digit deadline ceiling, 9-digit parameters. A nineteen-digit run of leading zeros is refused by the digit count, not the value.
-- Signatures and digests compare through one constant-time diff-accumulate walk (no early exit; nothing leaks but the public length).
-
-Reset links are the same module's sealed envelope: `create_the_reset_link_secret()` answers 64 lowercase hex characters (32 random bytes), `sign_the_reset_link_secret(deadline_unix_seconds, secret)` writes `rst:<deadline>:<sha256 hex>`, and `check_if_the_reset_link_secret_matches(envelope, secret)` enforces the deadline and compares the digest in constant time. The secret itself never rides the envelope.
-
-## Laws
-
-- **Constant time** for every secret comparison — no early exit.
-- **Fail closed**: every malformed shape answers `false` or a failed verdict; refusals ride the optionals as `TOKEN_REFUSED`, `SESSION_REFUSED` and `PASSWORD_REFUSED`.
-- **No hidden state**: keys and secrets are parameters; the only allocation that outlives the caller is `TokenKeys`, and disposing it zeroes the bytes first.
-- **No business rules**: the engines do not know what a client, a token version or an anonymous id means; callers decide.
-
-## Build & Dependencies
-
-Zero external dependencies — `auth_c3` uses only the C3 standard library (`c3c 0.8.x`), with no C libraries, network, or database required.
-
-```sh
-c3c build          # build/auth_c3.c3l — the source-lib package to depend on
-c3c test           # 27 tests (3 smoke + 24 Lean conformance tests), self-contained
-c3c benchmark bench
-```
-
-Depend on it the way any `.c3l` is consumed: put `auth_c3.c3l` on a `dependency-search-paths` entry, list `auth_c3` under `dependencies`, then `import foundation::auth;`.
+---
 
 ## Benchmarks
 
@@ -140,10 +207,18 @@ Measured on Apple M3 Max (16 cores, macOS arm64), `c3c 0.8.6` (LLVM 23.1.2), `-O
 
 *(Argon2id latency reflects the intentional `m=19456,t=2,p=1` work factor.)*
 
-## File map
+---
 
-**`src/token.c3`** — `TokenKeys`, `Session`, `create_the_token_keys`, `dispose_the_token_keys`, `create_the_session_token`, `check_the_session_token`, `create_the_session_cookie`, `create_the_expired_session_cookie`, `write_the_cookie_header`, `read_the_token_from_the_cookie`, `read_the_token_from_the_authorization`, `read_the_token_text_from_the_header_values`, `check_if_the_token_text_matches_in_constant_time`, `check_if_the_hmac_signature_text_matches`, `sign_the_payload_into_the_buffer`, `read_the_whole_number_from_the_span`, `split_the_token_into_parts`, `check_if_the_signature_matches`, `check_if_the_text_starts_with_ignoring_case`; constants `SESSION_TOKEN_LIFETIME` (`time::WEEK`), `SESSION_TOKEN_MAXIMUM_TEXT_BYTES` (256), `SESSION_TOKEN_PART_MAXIMUM_COUNT` (5), `SESSION_COOKIE_NAME_TEXT` (`auth`), `ACTOR_BEARER_PREFIX_TEXT` (`Bearer `), `ACTOR_COOKIE_NAME_EQUALS_TEXT` (`auth=`), `SIGNATURE_BASE64URL_LENGTH` (43); fault `TOKEN_REFUSED`.
+## Formal Verification
 
-**`src/anonymous_session.c3`** — `IssuedAnonymousSession`, `create_the_anonymous_session`, `generate_the_anonymous_identifier`, `write_the_anonymous_session_body_to_the_buffer`, `AnonymousSessionBodyKey`; constants `ANONYMOUS_SESSION_LIFETIME` (`300 * time::SEC`), `ANONYMOUS_SESSION_IDENTIFIER_HEX_DIGIT_COUNT` (32), `ANONYMOUS_SESSION_SIGNATURE_BASE64URL_LENGTH` (43); fault `SESSION_REFUSED`.
+Constant-time comparison symmetry/transitivity, canonical Base64 decoding, Argon2id PHC/legacy parameter grammar, token expiry/tamper refusal, and reset-envelope verification are formally proven in Lean 4 (`v4.36.0`, core Lean only, `0 sorry` / `0 axiom`) with **190 public (279 total) theorems** and **2,663 conformance vectors** in [`proofs/`](./proofs/README.md):
 
-**`src/password.c3`** — `PasswordVerdict`, `check_the_password`, `create_the_password_hash`, `create_the_reset_link_secret`, `sign_the_reset_link_secret`, `check_if_the_reset_link_secret_matches`; Argon2 constants, `PasswordPrefix` (`!locked$` / `tmp:` / `rst:` / PHC prefix); the shared text/byte doors `get_the_current_time`, `fill_the_random_bytes`, `compare_the_bytes_in_constant_time`, `decode_the_base64_span`, `read_the_capped_digit_number_from_the_span`; fault `PASSWORD_REFUSED`.
+```sh
+cd proofs && lake build && lake exe gen_vectors
+```
+
+---
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

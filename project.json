@@ -22,6 +22,11 @@
     // The same library, already compiled, to link directly.
     "auth_c3_static": {
       "type": "static-lib"
+    },
+    "bench": {
+      "type": "benchmark",
+      "sources": [ "bench/**" ],
+      "opt": "O3"
     }
   },
   "cpu": "generic",

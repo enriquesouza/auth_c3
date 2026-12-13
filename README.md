@@ -111,16 +111,34 @@ Reset links are the same module's sealed envelope: `create_the_reset_link_secret
 - **No hidden state**: keys and secrets are parameters; the only allocation that outlives the caller is `TokenKeys`, and disposing it zeroes the bytes first.
 - **No business rules**: the engines do not know what a client, a token version or an anonymous id means; callers decide.
 
-## Build
+## Build & Dependencies
+
+Zero external dependencies — `auth_c3` uses only the C3 standard library (`c3c 0.8.x`), with no C libraries, network, or database required.
 
 ```sh
-c3c build   # build/auth_c3.c3l — the source-lib package to depend on
-c3c test    # 27 tests (3 smoke + 24 Lean conformance tests), self-contained, no network, no database
+c3c build          # build/auth_c3.c3l — the source-lib package to depend on
+c3c test           # 27 tests (3 smoke + 24 Lean conformance tests), self-contained
+c3c benchmark bench
 ```
 
 Depend on it the way any `.c3l` is consumed: put `auth_c3.c3l` on a `dependency-search-paths` entry, list `auth_c3` under `dependencies`, then `import foundation::auth;`.
 
-Compiled and tested with c3c 0.8.x.
+## Benchmarks
+
+Measured on Apple M3 Max (16 cores, macOS arm64), `c3c 0.8.6` (LLVM 23.1.2), `-O3` (`c3c benchmark bench --benchmark-csv-report`):
+
+| Benchmark | Iterations | Avg Latency | StdDev | Throughput |
+| --- | ---: | ---: | ---: | ---: |
+| `create_session_token` | 20,000 | 1.32 us | 692 ns | ~758k ops/s |
+| `verify_session_token` | 50,000 | 997 ns | 864 ns | ~1.00M ops/s |
+| `constant_time_compare_64b` | 100,000 | 31 ns | 95 ns | ~32.3M ops/s |
+| `verify_hmac_signature` | 50,000 | 890 ns | 514 ns | ~1.12M ops/s |
+| `sign_reset_link_secret` | 20,000 | 808 ns | 729 ns | ~1.24M ops/s |
+| `verify_reset_link_secret` | 20,000 | 551 ns | 942 ns | ~1.81M ops/s |
+| `argon2id_hash_password` | 5 | 20.09 ms | 194.68 us | ~49.8 ops/s |
+| `argon2id_verify_password` | 5 | 20.11 ms | 260.76 us | ~49.7 ops/s |
+
+*(Argon2id latency reflects the intentional `m=19456,t=2,p=1` work factor.)*
 
 ## File map
 

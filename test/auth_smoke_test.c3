@@ -46,7 +46,7 @@ fn void hashes_and_checks_a_password() @test
 	{
 		password_hash = created_hash;
 	}
-	assert(password_hash.starts_with(PHC_HASH_PREFIX_TEXT), "the hash carries the phc prefix");
+	assert(password_hash.starts_with(PasswordPrefix.PHC_HASH.text), "the hash carries the phc prefix");
 	PasswordVerdict verdict = check_the_password("correct horse battery staple", password_hash);
 	assert(verdict.current_matches, "the correct password matches");
 	assert(!verdict.needs_migration, "the current cost does not migrate");
@@ -72,8 +72,8 @@ fn void issues_and_signs_an_anonymous_session() @test
 	String envelope = sign_the_reset_link_secret(get_the_current_time() + 60, secret);
 	assert(check_if_the_reset_link_secret_matches(envelope, secret), "the reset envelope verifies");
 	assert(!check_if_the_reset_link_secret_matches(envelope, "another-secret"), "the reset envelope refuses a foreign secret");
-	sz deadline_separator = envelope[PASSWORD_RESET_LINK_PREFIX_TEXT.len..].index_of_char(':')!!;
-	String forged_envelope = string::tformat("%s%d:%s", PASSWORD_RESET_LINK_PREFIX_TEXT, get_the_current_time() + 999999999,
-		envelope[PASSWORD_RESET_LINK_PREFIX_TEXT.len + deadline_separator + 1..]);
+	sz deadline_separator = envelope[PasswordPrefix.RESET_LINK.text.len..].index_of_char(':')!!;
+	String forged_envelope = string::tformat("%s%d:%s", PasswordPrefix.RESET_LINK.text, get_the_current_time() + 999999999,
+		envelope[PasswordPrefix.RESET_LINK.text.len + deadline_separator + 1..]);
 	assert(!check_if_the_reset_link_secret_matches(forged_envelope, secret), "the reset envelope refuses a forged deadline");
 }

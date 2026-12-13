@@ -7,11 +7,16 @@ excuse SESSION_REFUSED;
 import std::math::uuid;
 
 
-const long ANONYMOUS_SESSION_LIFETIME_SECONDS = 300;
+import std::time;
+
+const Duration ANONYMOUS_SESSION_LIFETIME = 300 * time::SEC;
 
 
-const String ANONYMOUS_SESSION_TOKEN_KEY_TEXT = "token";
-const String ANONYMOUS_SESSION_EXPIRES_IN_KEY_TEXT = "expires_in";
+enum AnonymousSessionBodyKey : (String text)
+{
+    TOKEN      { "token" },
+    EXPIRES_IN { "expires_in" },
+}
 
 
 const sz ANONYMOUS_SESSION_IDENTIFIER_HEX_DIGIT_COUNT = 32;
@@ -24,20 +29,20 @@ const sz ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT = 16;
 
 char[ANONYMOUS_IDENTIFIER_RANDOM_POOL_BYTE_COUNT] the_identifier_random_pool;
 Atomic{sz} the_identifier_random_pool_cursor = { .data = ANONYMOUS_IDENTIFIER_RANDOM_POOL_BYTE_COUNT };
-Atomic{int} the_identifier_random_pool_refilling = { .data = 0 };
+Atomic{bool} the_identifier_random_pool_refilling = { .data = false };
 
-fn bool read_the_identifier_random_bytes(char[] destination)
+fn void? read_the_identifier_random_bytes(char[] destination)
 {
     while (true)
     {
         sz window_start = the_identifier_random_pool_cursor.add(ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT);
         if (window_start + ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT <= ANONYMOUS_IDENTIFIER_RANDOM_POOL_BYTE_COUNT)
         {
-            mem::copy(destination[:ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT].ptr, &the_identifier_random_pool[window_start], ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT);
-            return true;
+            destination[:ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT] = the_identifier_random_pool[window_start:ANONYMOUS_IDENTIFIER_RANDOM_BYTE_COUNT];
+            return;
         }
-        int refilling_state = 0;
-        if (the_identifier_random_pool_refilling.compare_exchange(&refilling_state, 1))
+        bool refilling_state = false;
+        if (the_identifier_random_pool_refilling.compare_exchange(&refilling_state, true))
         {
             bool pool_filled = false;
             if (try entropy::fill(&the_identifier_random_pool))
@@ -45,10 +50,10 @@ fn bool read_the_identifier_random_bytes(char[] destination)
                 the_identifier_random_pool_cursor.store(0);
                 pool_filled = true;
             }
-            the_identifier_random_pool_refilling.store(0);
+            the_identifier_random_pool_refilling.store(false);
             if (!pool_filled)
             {
-                return false;
+                return SESSION_REFUSED~;
             }
             continue;
         }
@@ -68,7 +73,7 @@ struct IssuedAnonymousSession
 fn String? generate_the_anonymous_identifier()
 {
     char[16] random_bytes;
-    if (!read_the_identifier_random_bytes(random_bytes[..]))
+    if (catch read_the_identifier_random_bytes(random_bytes[..]))
     {
         return SESSION_REFUSED~;
     }
@@ -93,8 +98,10 @@ fn bool create_the_anonymous_session(TokenKeys* token_keys, IssuedAnonymousSessi
         return false;
     }
     String anonymous_id = anonymous_id_maybe;
-    long issued_at_seconds = get_the_current_time();
-    long expires_at_seconds = issued_at_seconds + ANONYMOUS_SESSION_LIFETIME_SECONDS;
+    DateTime issued_at = datetime::now();
+    DateTime expires_at = issued_at + ANONYMOUS_SESSION_LIFETIME;
+    long issued_at_seconds = (long)issued_at.time / (long)time::SEC;
+    long expires_at_seconds = (long)expires_at.time / (long)time::SEC;
 
     String payload = string::tformat("{\"anonymous_id\":\"%s\",\"issued_at\":%d,\"expires_at\":%d}", anonymous_id, issued_at_seconds, expires_at_seconds);
     if (payload.len == 0)
@@ -128,5 +135,11 @@ fn void write_the_anonymous_session_body_to_the_buffer(IssuedAnonymousSession* i
     {
         return;
     }
-    body_buffer.appendf("{\"%s\":\"%s\",\"%s\":%d}", ANONYMOUS_SESSION_TOKEN_KEY_TEXT, issued_session.token, ANONYMOUS_SESSION_EXPIRES_IN_KEY_TEXT, ANONYMOUS_SESSION_LIFETIME_SECONDS);
+    body_buffer.appendf(
+        "{\"%s\":\"%s\",\"%s\":%d}",
+        AnonymousSessionBodyKey.TOKEN.text,
+        issued_session.token,
+        AnonymousSessionBodyKey.EXPIRES_IN.text,
+        (long)ANONYMOUS_SESSION_LIFETIME / (long)time::SEC
+    );
 }
